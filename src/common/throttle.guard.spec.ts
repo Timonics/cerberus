@@ -10,34 +10,46 @@
  *      requests in the same window do NOT reset the TTL.
  *   5. The (limit + 1)th request throws authentication.rate_limited.
  *
- * Real Redis isn't required — we mock it. The behavior we care about
- * is the contract, not Redis itself.
+ * Real Redis isn't required — we fake the `IRateLimitStore` from
+ * `@timonics/rate-limit` (the guard's only dependency for counting).
+ * The behavior we care about is the contract, not Redis itself.
  */
 
 import { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
-import type Redis from 'ioredis';
+import type { IRateLimitStore } from '@timonics/rate-limit';
 import { ThrottleGuard } from './throttle.guard';
 
-class FakeRedis {
+class FakeStore implements IRateLimitStore {
   /** Per-key counter, simulating INCR semantics. */
   public readonly counters = new Map<string, number>();
-  /** Per-key TTL, set on the first INCR. */
+  /** Per-key TTL, set on the first increment only (RedisStore Lua). */
   public readonly ttls = new Map<string, number>();
 
-  public incr(key: string): Promise<number> {
+  public increment(key: string, ttlSeconds: number): Promise<number> {
     const current = (this.counters.get(key) ?? 0) + 1;
     this.counters.set(key, current);
+    if (current === 1) {
+      this.ttls.set(key, ttlSeconds);
+    }
     return Promise.resolve(current);
   }
 
-  public expire(key: string, ttl: number): Promise<void> {
-    // Only set the TTL if not already set — mirrors Redis EXPIRE.
-    if (!this.ttls.has(key)) {
-      this.ttls.set(key, ttl);
-    }
+  public get(): Promise<string | null> {
+    return Promise.resolve(null);
+  }
+
+  public set(): Promise<void> {
     return Promise.resolve();
+  }
+
+  public del(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  public setNX(): Promise<boolean> {
+    return Promise.resolve(true);
   }
 
   public reset(): void {
@@ -96,11 +108,11 @@ async function expectRejection(
 }
 
 describe('ThrottleGuard', () => {
-  let redis: FakeRedis;
+  let redis: FakeStore;
   let reflector: Reflector;
 
   beforeEach(() => {
-    redis = new FakeRedis();
+    redis = new FakeStore();
     reflector = new Reflector();
   });
 
@@ -110,11 +122,7 @@ describe('ThrottleGuard', () => {
       // e2e suite can raise RATE_LIMIT_MAX globally without tripping
       // hard-coded caps on shared loopback.
       reflector.get = jest.fn().mockReturnValue({ ttl: 60, limit: 3 });
-      const guard = new ThrottleGuard(
-        redis as unknown as Redis,
-        reflector,
-        mockConfig(60, 60),
-      );
+      const guard = new ThrottleGuard(redis, reflector, mockConfig(60, 60));
 
       const ctx = mockContext({
         ip: '10.0.0.1',
@@ -136,11 +144,7 @@ describe('ThrottleGuard', () => {
       process.env.NODE_ENV = 'production';
       try {
         reflector.get = jest.fn().mockReturnValue({ ttl: 60, limit: 3 });
-        const guard = new ThrottleGuard(
-          redis as unknown as Redis,
-          reflector,
-          mockConfig(60, 60),
-        );
+        const guard = new ThrottleGuard(redis, reflector, mockConfig(60, 60));
 
         const ctx = mockContext({
           ip: '10.0.0.9',
@@ -164,7 +168,7 @@ describe('ThrottleGuard', () => {
         .fn()
         .mockReturnValue({ ttl: undefined, limit: undefined });
       const guard = new ThrottleGuard(
-        redis as unknown as Redis,
+        redis,
         reflector,
         mockConfig(60, 2), // default max 2
       );
@@ -188,11 +192,7 @@ describe('ThrottleGuard', () => {
       // TTL through config, which is what the e2e suite does via
       // RATE_LIMIT_TTL.
       reflector.get = jest.fn().mockReturnValue({ ttl: 30, limit: 10 });
-      const guard = new ThrottleGuard(
-        redis as unknown as Redis,
-        reflector,
-        mockConfig(30, 60),
-      );
+      const guard = new ThrottleGuard(redis, reflector, mockConfig(30, 60));
       const ctx = mockContext({
         ip: '10.0.0.3',
         reflector,
@@ -213,11 +213,7 @@ describe('ThrottleGuard', () => {
   describe('bucket keying', () => {
     it('keys unauthenticated requests on IP', async () => {
       reflector.get = jest.fn().mockReturnValue({ ttl: 60, limit: 5 });
-      const guard = new ThrottleGuard(
-        redis as unknown as Redis,
-        reflector,
-        mockConfig(60, 60),
-      );
+      const guard = new ThrottleGuard(redis, reflector, mockConfig(60, 60));
 
       const ctx = mockContext({
         ip: '203.0.113.5',
@@ -234,11 +230,7 @@ describe('ThrottleGuard', () => {
 
     it('keys authenticated requests on userId, not IP', async () => {
       reflector.get = jest.fn().mockReturnValue({ ttl: 60, limit: 5 });
-      const guard = new ThrottleGuard(
-        redis as unknown as Redis,
-        reflector,
-        mockConfig(60, 60),
-      );
+      const guard = new ThrottleGuard(redis, reflector, mockConfig(60, 60));
 
       const ctx = mockContext({
         ip: '203.0.113.99',
@@ -261,11 +253,7 @@ describe('ThrottleGuard', () => {
 
     it('different routes get different buckets for the same user', async () => {
       reflector.get = jest.fn().mockReturnValue({ ttl: 60, limit: 5 });
-      const guard = new ThrottleGuard(
-        redis as unknown as Redis,
-        reflector,
-        mockConfig(60, 60),
-      );
+      const guard = new ThrottleGuard(redis, reflector, mockConfig(60, 60));
 
       const ctxA = mockContext({
         userId: 'user-1',
@@ -306,7 +294,7 @@ describe('ThrottleGuard', () => {
     it('INCRs a separate email bucket when the body has a valid email', async () => {
       reflector.get = jest.fn().mockReturnValue({ ttl: 60, limit: 100 });
       const guard = new ThrottleGuard(
-        redis as unknown as Redis,
+        redis,
         reflector,
         mockConfigWithEmail(60, 100, 10),
       );
@@ -336,7 +324,7 @@ describe('ThrottleGuard', () => {
     it('rejects when the per-email limit trips before the per-IP limit', async () => {
       reflector.get = jest.fn().mockReturnValue({ ttl: 60, limit: 100 });
       const guard = new ThrottleGuard(
-        redis as unknown as Redis,
+        redis,
         reflector,
         mockConfigWithEmail(60, 100, 3), // per-email cap = 3
       );
@@ -370,7 +358,7 @@ describe('ThrottleGuard', () => {
     it('does not gate routes without an email field', async () => {
       reflector.get = jest.fn().mockReturnValue({ ttl: 60, limit: 100 });
       const guard = new ThrottleGuard(
-        redis as unknown as Redis,
+        redis,
         reflector,
         mockConfigWithEmail(60, 100, 3),
       );
@@ -398,7 +386,7 @@ describe('ThrottleGuard', () => {
     it('does not gate routes with a malformed email in the body', async () => {
       reflector.get = jest.fn().mockReturnValue({ ttl: 60, limit: 100 });
       const guard = new ThrottleGuard(
-        redis as unknown as Redis,
+        redis,
         reflector,
         mockConfigWithEmail(60, 100, 3),
       );
@@ -430,7 +418,7 @@ describe('ThrottleGuard', () => {
     it('skips the per-email bucket entirely when perEmailMax=0', async () => {
       reflector.get = jest.fn().mockReturnValue({ ttl: 60, limit: 100 });
       const guard = new ThrottleGuard(
-        redis as unknown as Redis,
+        redis,
         reflector,
         mockConfigWithEmail(60, 100, 0), // disabled
       );
@@ -458,7 +446,7 @@ describe('ThrottleGuard', () => {
     it('throws with detail.emailHash on the per-email rejection', async () => {
       reflector.get = jest.fn().mockReturnValue({ ttl: 60, limit: 100 });
       const guard = new ThrottleGuard(
-        redis as unknown as Redis,
+        redis,
         reflector,
         mockConfigWithEmail(60, 100, 2),
       );
@@ -503,7 +491,7 @@ describe('ThrottleGuard', () => {
     it('different emails get separate counters', async () => {
       reflector.get = jest.fn().mockReturnValue({ ttl: 60, limit: 100 });
       const guard = new ThrottleGuard(
-        redis as unknown as Redis,
+        redis,
         reflector,
         mockConfigWithEmail(60, 100, 100), // high cap so each user can run 4 times without tripping
       );

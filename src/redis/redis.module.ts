@@ -1,6 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
+import { RATE_LIMIT_STORE_TOKEN, RedisStore } from '@timonics/rate-limit';
 import type { AppConfig } from '../config/configuration';
 import { REDIS_CLIENT } from './redis.constants';
 import { RedisService } from './redis.service';
@@ -15,6 +16,12 @@ import { RedisService } from './redis.service';
  * Connection options are conservative: at most 3 retries per request, fail
  * fast rather than hang. `lazyConnect: false` because we want to surface
  * connection errors at boot, not at first request.
+ *
+ * `RATE_LIMIT_STORE_TOKEN` exposes an `IRateLimitStore` from
+ * `@timonics/rate-limit` over the same client. Every Redis counter
+ * (REST + GraphQL throttle guards, MFA failure tracker) goes through
+ * it so INCR + EXPIRE run as one atomic Lua script — no key can be
+ * left without a TTL if the process dies between the two commands.
  */
 @Global()
 @Module({
@@ -32,8 +39,13 @@ import { RedisService } from './redis.service';
         });
       },
     },
+    {
+      provide: RATE_LIMIT_STORE_TOKEN,
+      inject: [REDIS_CLIENT],
+      useFactory: (redis: Redis): RedisStore => new RedisStore(redis),
+    },
     RedisService,
   ],
-  exports: [RedisService, REDIS_CLIENT],
+  exports: [RedisService, REDIS_CLIENT, RATE_LIMIT_STORE_TOKEN],
 })
 export class RedisModule {}

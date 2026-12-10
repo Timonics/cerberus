@@ -6,9 +6,12 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { createHash } from 'node:crypto';
-import type Redis from 'ioredis';
 import { ConfigService } from '@nestjs/config';
-import { REDIS_CLIENT } from '../redis/redis.constants';
+import {
+  FixedWindow,
+  RATE_LIMIT_STORE_TOKEN,
+  type IRateLimitStore,
+} from '@timonics/rate-limit';
 import { AppConfig } from '../config/configuration';
 
 /**
@@ -50,6 +53,11 @@ import { AppConfig } from '../config/configuration';
  * one specific account would never trip the per-IP counter.
  * The per-email bucket closes that gap with a separate Redis
  * counter keyed on a hash of the request body's email.
+ *
+ * Counting is delegated to `FixedWindow` from `@timonics/rate-limit`
+ * over the shared `IRateLimitStore` (atomic Lua INCR + first-hit
+ * EXPIRE). Key shapes are unchanged, so live counters survive the
+ * switch.
  */
 export interface ThrottleOptions {
   /** Sliding-window length in seconds. */
@@ -85,7 +93,7 @@ interface ThrottleRequest {
 @Injectable()
 export class ThrottleGuard {
   public constructor(
-    @Inject(REDIS_CLIENT) private readonly redis: Redis,
+    @Inject(RATE_LIMIT_STORE_TOKEN) private readonly store: IRateLimitStore,
     private readonly reflector: Reflector,
     private readonly config: ConfigService,
   ) {}
@@ -126,8 +134,7 @@ export class ThrottleGuard {
       ? `throttle:user:${req.user.userId}:${className}:${handlerName}`
       : `throttle:ip:${ip}:${className}:${handlerName}`;
 
-    const primaryCount = await this.incrWithTtl(primaryKey, ttl);
-    if (primaryCount > limit) {
+    if (!(await this.withinLimit(primaryKey, ttl, limit))) {
       await this.throwRateLimited('ip', undefined);
     }
 
@@ -141,8 +148,7 @@ export class ThrottleGuard {
     const emailRaw = this.extractEmail(req.body);
     if (emailRaw && perEmailMax > 0) {
       const emailKey = `throttle:email:${emailRaw}:${className}:${handlerName}`;
-      const emailCount = await this.incrWithTtl(emailKey, ttl);
-      if (emailCount > perEmailMax) {
+      if (!(await this.withinLimit(emailKey, ttl, perEmailMax))) {
         // Hash the email for logs so security can correlate
         // across rotations without storing the plaintext.
         const emailHash = this.hashEmail(emailRaw);
@@ -154,20 +160,26 @@ export class ThrottleGuard {
   }
 
   /**
-   * INCR with a one-shot TTL: the first INCR creates the key
-   * and sets the window; subsequent INCRs within the window
-   * count up without resetting the TTL (so a busy caller can't
-   * keep the window open indefinitely).
+   * Count one hit against `key` in a fixed window of `ttl` seconds
+   * anchored to the first hit (later hits in the window don't reset
+   * the TTL, so a busy caller can't keep the window open
+   * indefinitely). Returns false once the count exceeds `limit`.
    *
-   * Race-safe: `incr` returns the new value atomically; only the
-   * caller that observes `count === 1` sets the TTL.
+   * `FixedWindow.checkKey` runs INCR + conditional EXPIRE as one
+   * atomic Lua script, so the key can never be left without a TTL.
    */
-  private async incrWithTtl(key: string, ttl: number): Promise<number> {
-    const count = await this.redis.incr(key);
-    if (count === 1) {
-      await this.redis.expire(key, ttl);
-    }
-    return count;
+  private async withinLimit(
+    key: string,
+    ttl: number,
+    limit: number,
+  ): Promise<boolean> {
+    const window = new FixedWindow(this.store, {
+      limit,
+      windowSeconds: ttl,
+      keyPrefix: 'throttle',
+    });
+    const { allowed } = await window.checkKey(key);
+    return allowed;
   }
 
   /**

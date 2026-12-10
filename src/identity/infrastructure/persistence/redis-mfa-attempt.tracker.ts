@@ -1,4 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
+import {
+  RATE_LIMIT_STORE_TOKEN,
+  type IRateLimitStore,
+} from '@timonics/rate-limit';
 import { RedisService } from '../../../redis/redis.service';
 import {
   MFA_ATTEMPT_TRACKER,
@@ -11,7 +15,8 @@ import {
  * Keys:
  *   * `mfa:fail:{userId}:{sessionId}` — INCR counter, EXPIRE set on
  *     the first increment (sliding window, same pattern as the
- *     throttle guard).
+ *     throttle guard). Counted through `@timonics/rate-limit`'s
+ *     `IRateLimitStore.increment` so INCR + EXPIRE are atomic.
  *   * `mfa:lock:{userId}:{sessionId}` — SET EX, present for the
  *     duration of the lockout.
  */
@@ -19,7 +24,10 @@ import {
 export class RedisMfaAttemptTracker extends MfaAttemptTracker {
   private static readonly WINDOW_SECONDS = 15 * 60; // sliding failure window
 
-  public constructor(private readonly redis: RedisService) {
+  public constructor(
+    private readonly redis: RedisService,
+    @Inject(RATE_LIMIT_STORE_TOKEN) private readonly store: IRateLimitStore,
+  ) {
     super();
   }
 
@@ -34,14 +42,10 @@ export class RedisMfaAttemptTracker extends MfaAttemptTracker {
     userId: string,
     sessionId: string,
   ): Promise<number> {
-    const key = `mfa:fail:${userId}:${sessionId}`;
-    const count = await this.redis.getClient().incr(key);
-    if (count === 1) {
-      await this.redis
-        .getClient()
-        .expire(key, RedisMfaAttemptTracker.WINDOW_SECONDS);
-    }
-    return count;
+    return this.store.increment(
+      `mfa:fail:${userId}:${sessionId}`,
+      RedisMfaAttemptTracker.WINDOW_SECONDS,
+    );
   }
 
   public async lock(
