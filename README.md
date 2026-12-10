@@ -275,6 +275,45 @@ curl -sf http://localhost:3000/health
 # → {"status":"ok","timestamp":"...","uptime":...}
 ```
 
+### 1b. First-run bootstrap (production)
+
+A fresh deployment has no signing key (`/.well-known/jwks.json` returns
+`{"keys":[]}` and no token can be issued or verified) and no admin API key
+(and the admin API that mints admin keys needs one). Run the bootstrap
+once, where the service's own environment is available — e.g. inside the
+deployed container (`railway ssh`, then `npm run bootstrap -- …`) or with
+`railway run npm run bootstrap -- …` if the database is reachable from your
+machine:
+
+```bash
+npm run bootstrap -- --org-slug acme-org --org-name "Acme Corp" --issue-admin-key ops-admin
+# signing key: CREATED (kid …)
+# organization: CREATED (acme-org)
+# admin key: CREATED (id …)
+#   X-Cerberus-Admin-Api-Key: <shown ONCE — store it>
+```
+
+Every step is idempotent: an existing signing key or organization is left
+alone; an admin key is minted only when `--issue-admin-key` is passed.
+
+Then register service apps over HTTP with that key as a Bearer token
+(required in production by `ProductionAdminGuard`). A service app that
+writes an organization's content (e.g. EQ writing into calliope) needs the
+`content:write` scope and must be bound to that organization:
+
+```bash
+curl -X POST https://<cerberus>/v1/apps \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer <admin api key>' \
+  -d '{"name":"EQ","defaultOrgSlug":"acme-org","contactEmail":"ops@acme.com",
+       "ttlSeconds":31536000,"initialScopes":"content:write"}'
+# → 201 { "app": { "id": … }, "apiKey": "…" }   (apiKey shown ONCE)
+```
+
+The app then gets tokens with `POST /v1/oauth/token`
+(`grant_type=client_credentials`, `client_id=<app id>`,
+`client_secret=<apiKey>`, `scope=content:write`).
+
 ### 2. Register your application
 
 If you're integrating Cerberus into a SaaS product, register an app first. The
