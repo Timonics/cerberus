@@ -15,8 +15,19 @@ import { DomainError } from '../../../shared/domain';
  * App tokens exist for service-to-service calls. Deliberately NOT in
  * the registry (they stay user-only): `org:admin`, `introspect:read`,
  * `auth:read`, `auth:write`.
+ *
+ * `content:write` IS app-grantable: a service writing an organization's
+ * content on its behalf (e.g. EQ writing drafts into calliope) holds it.
+ * It cannot reach past the app's own organization — the token's `org`
+ * claim is the app's bound org, and resource servers scope every write to
+ * it — and an app only gets it when registered with it in initialScopes.
  */
-export const APP_SCOPES = ['app:register', 'app:auth', 'app:read'] as const;
+export const APP_SCOPES = [
+  'app:register',
+  'app:auth',
+  'app:read',
+  'content:write',
+] as const;
 
 export type AppScope = (typeof APP_SCOPES)[number];
 

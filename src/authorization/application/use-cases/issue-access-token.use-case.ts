@@ -11,10 +11,10 @@ import {
   Tx,
 } from '../../../shared/domain';
 import { UserId } from '../../../identity/domain/value-objects/user-id';
-import { Role } from '../../../identity/domain/value-objects/role';
 import { OrgSlug } from '../../../identity/domain/value-objects/org-slug';
 import { Membership } from '../../../identity/domain/aggregates/membership';
 import { Scope, serializeScopes } from '../../domain/value-objects/scope';
+import { scopesForRole } from '../../domain/value-objects/role-scopes';
 import {
   SIGNING_KEY_REPOSITORY,
   SigningKeyRepository,
@@ -236,26 +236,6 @@ export class IssueAccessTokenUseCase {
   private allowedScopesFor(
     membership: Membership | null,
   ): ReadonlyArray<Scope> {
-    const base = [Scope.create('auth:read')];
-    if (!membership) return base;
-    if (membership.role.equals(Role.create('MEMBER'))) {
-      return [...base, Scope.create('auth:write')];
-    }
-    if (
-      membership.role.equals(Role.create('ADMIN')) ||
-      membership.role.equals(Role.create('OWNER'))
-    ) {
-      // V1.7 audit fix #11: ADMIN/OWNER can introspect arbitrary
-      // tokens. MEMBER cannot — the prior audit noted that
-      // /v1/oauth/introspect was guarded only by JwtAuthGuard,
-      // letting any valid JWT enumerate all live tokens.
-      return [
-        ...base,
-        Scope.create('auth:write'),
-        Scope.create('org:admin'),
-        Scope.create('introspect:read'),
-      ];
-    }
-    return base;
+    return scopesForRole(membership?.role.value ?? null);
   }
 }

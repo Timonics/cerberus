@@ -134,7 +134,7 @@ describe('OAuth2 client_credentials grant (integration)', () => {
   it('mints an app-bound JWT with typ:"app" + scope downgraded to allowlist', async () => {
     // Register with two allowed scopes; ask for three; expect only
     // the intersection to be granted. (Post-H-3 scopes come from the
-    // server-side registry: app:register / app:auth / app:read.)
+    // server-side registry: app:register / app:auth / app:read / content:write.)
     const { appId, plaintextApiKey } = await registerApp({
       name: `cc-allow-${Date.now()}`,
       initialScopes: 'app:read,app:auth',
