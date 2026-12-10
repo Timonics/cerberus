@@ -1,13 +1,17 @@
 import {
   CanActivate,
   ExecutionContext,
+  Inject,
   Injectable,
   Logger,
 } from '@nestjs/common';
 import { GqlExecutionContext } from '@nestjs/graphql';
 import { GraphQLError } from 'graphql';
 import { createHash } from 'node:crypto';
-import { RedisService } from '../../redis/redis.service';
+import {
+  RATE_LIMIT_STORE_TOKEN,
+  type IRateLimitStore,
+} from '@timonics/rate-limit';
 import { GraphqlContext } from '../graphql-context';
 
 /**
@@ -42,7 +46,9 @@ import { GraphqlContext } from '../graphql-context';
 export class GraphqlThrottleGuard implements CanActivate {
   private readonly logger = new Logger(GraphqlThrottleGuard.name);
 
-  public constructor(private readonly redis: RedisService) {}
+  public constructor(
+    @Inject(RATE_LIMIT_STORE_TOKEN) private readonly store: IRateLimitStore,
+  ) {}
 
   public async canActivate(context: ExecutionContext): Promise<boolean> {
     if (context.getType<string>() !== 'graphql') {
@@ -124,15 +130,13 @@ export class GraphqlThrottleGuard implements CanActivate {
    * the window; later increments in the window count up without
    * resetting it. Keys carry an explicit wall-clock bucket so
    * windows are self-aligning; the TTL is just garbage collection.
+   *
+   * `IRateLimitStore.increment` (`@timonics/rate-limit` RedisStore)
+   * does INCR + first-hit EXPIRE in one atomic Lua script.
    */
   private async incrWithTtl(key: string, ttl: number): Promise<number> {
     try {
-      const client = this.redis.getClient();
-      const count = await client.incr(key);
-      if (count === 1) {
-        await client.expire(key, ttl);
-      }
-      return count;
+      return await this.store.increment(key, ttl);
     } catch (err) {
       this.logger.error(
         `GraphQL throttle Redis failure (failing open): ${String(err)}`,
