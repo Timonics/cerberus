@@ -11,7 +11,8 @@
 set -e
 
 echo '[entrypoint] prisma migrate deploy'
-npx prisma migrate deploy
+# Call the CLI directly: npm/npx are removed from the runtime image.
+./node_modules/.bin/prisma migrate deploy
 
 echo '[entrypoint] node dist/main.js'
 exec "$@"
