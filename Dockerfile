@@ -40,6 +40,15 @@ COPY --from=build /app/node_modules/@prisma ./node_modules/@prisma
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
+# Nothing installs packages at runtime, and the npm bundled with the base
+# image ships its own dependency tree (e.g. a vulnerable cross-spawn) that
+# the image scan flags. Remove the package-manager toolchain.
+RUN rm -rf /usr/local/lib/node_modules/npm \
+           /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm \
+           /usr/local/bin/npx \
+           /usr/local/bin/corepack
+
 USER nestjs
 EXPOSE 3000
 
