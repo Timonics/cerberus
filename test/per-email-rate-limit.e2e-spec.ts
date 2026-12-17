@@ -46,7 +46,7 @@ import { AuthenticationModule } from '../src/authentication/authentication.modul
 import { AuthorizationModule } from '../src/authorization/authorization.module';
 import { EngagementModule } from '../src/engagement/engagement.module';
 import { AppsModule } from '../src/apps/apps.module';
-import { AdminModule } from '../src/administration/administration.module';
+import { OrgAdministrationModule } from '../src/administration/org-administration.module';
 import { GraphqlModule } from '../src/graphql/graphql.module';
 import { CleanupModule } from '../src/cleanup/cleanup.module';
 import { DomainErrorFilter } from '../src/shared/interfaces/domain-error.filter';
@@ -83,7 +83,7 @@ describe('Per-email rate limit (integration)', () => {
         AuthorizationModule,
         EngagementModule,
         AppsModule,
-        AdminModule,
+        OrgAdministrationModule,
         GraphqlModule,
         CleanupModule,
       ],

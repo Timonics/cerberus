@@ -99,6 +99,15 @@ export const envValidationSchema = Joi.object({
   // login when MFA is still pending. 60s floor / 1h ceiling — a
   // pending token is a scoped credential; it should not outlive the
   // user's patience for completing the second factor by much.
+  // Audience of MFA-pending login tokens. Must differ from
+  // JWT_AUDIENCE_DEFAULT: that difference is what stops a pending token
+  // from being accepted anywhere an access token is.
+  JWT_MFA_AUDIENCE: Joi.string()
+    .invalid(Joi.ref('JWT_AUDIENCE_DEFAULT'))
+    .default('cerberus-mfa')
+    .messages({
+      'any.invalid': 'JWT_MFA_AUDIENCE must differ from JWT_AUDIENCE_DEFAULT',
+    }),
   MFA_PENDING_TOKEN_TTL: Joi.number().integer().min(60).max(3600).default(600),
   /**
    * 2026-10-19 audit fix H-5a: master key for AES-256-GCM encryption of
@@ -138,7 +147,8 @@ export const envValidationSchema = Joi.object({
   // --------------------------------------------------------------------
   // Admin API
   // --------------------------------------------------------------------
-  ADMIN_API_KEY_HASH: Joi.string().allow('').default(''),
+  // Admin keys live in the database (see `npm run bootstrap`); there is
+  // no env-configured admin key.
   /**
    * V1.7 audit fix #36: secret used to derive HMAC-based lookup
    * tokens for admin keys. Same pattern as TOKEN_SECRET above

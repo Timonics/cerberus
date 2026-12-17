@@ -135,16 +135,27 @@ export class SigningKey {
   }
 }
 
+/** Allowance for clocks of verifiers that run slightly behind ours. */
+export const VERIFICATION_CLOCK_SKEW_SECONDS = 5 * 60;
+
 /**
- * Standard grace period for verification after a key is rotated.
+ * When a key retired at `retiredAt` stops verifying.
  *
- * The old key signs no new tokens after `retiredAt`, but tokens signed
- * BEFORE that moment remain valid for verification until
- * `retiredAt + gracePeriod`. Default: 24 hours — long enough for any
- * legitimate access-token lifetime, short enough to bound the window
- * of a compromised old key.
+ * The retired key signs nothing new, so the last token it signed
+ * expires at most `longestTokenTtlSeconds` later. Past that (plus clock
+ * skew) the key can only verify tokens that should already be dead, so
+ * it is dropped from the JWKS and refused for verification — which also
+ * bounds how long a leaked retired key is useful.
  */
-export const DEFAULT_VERIFICATION_GRACE_SECONDS = 24 * 60 * 60;
+export function retiredKeyExpiresAt(
+  retiredAt: Date,
+  longestTokenTtlSeconds: number,
+): Date {
+  return new Date(
+    retiredAt.getTime() +
+      (longestTokenTtlSeconds + VERIFICATION_CLOCK_SKEW_SECONDS) * 1000,
+  );
+}
 
 /**
  * Validate the format of an RSA keypair's PEM strings. We do a quick

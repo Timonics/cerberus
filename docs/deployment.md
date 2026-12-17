@@ -67,11 +67,11 @@ rejected at boot when `NODE_ENV=production`.**
 | Variable              | Purpose                                                        |
 | --------------------- | -------------------------------------------------------------- |
 | `NODE_ENV`            | `production`                                                   |
-| `TOKEN_SECRET`        | HMAC secret for access/refresh/MFA-pending tokens (32+ chars)  |
-| `ADMIN_LOOKUP_SECRET` | HMAC secret for admin lookup tokens (32+ chars)                |
-| `MFA_SECRET_KEY`      | HMAC secret for MFA-pending login tokens (32+ chars)           |
-| `JWT_ISSUER` / `JWT_AUDIENCE_DEFAULT` | Issuer/audience claims                      |
-| `ADMIN_API_KEY_HASH`  | argon2 hash of the admin API key. Generate: `node -e "require('argon2').hash(process.argv[1]).then(console.log)" "your-key"` |
+| `TOKEN_SECRET`        | HMAC key for email-verification / password-reset tokens, and encryption of tokens held in the outbox (32+ chars) |
+| `ADMIN_LOOKUP_SECRET` | HMAC key for admin-key lookup tokens (32+ chars). Changing it invalidates every admin key |
+| `MFA_SECRET_KEY`      | AES-256-GCM key for TOTP secrets at rest (32+ chars)           |
+| `JWT_ISSUER` / `JWT_AUDIENCE_DEFAULT` | Issuer/audience claims of access tokens     |
+| `JWT_MFA_AUDIENCE`    | Audience of MFA-pending tokens (default `cerberus-mfa`; must differ from `JWT_AUDIENCE_DEFAULT`) |
 | `EMAIL_TRANSPORT`     | `smtp` (set `SMTP_*`) or `sendgrid` (set `SENDGRID_API_KEY`)   |
 
 Inherited from Railway plugins: `DATABASE_URL`, `REDIS_URL`. `PORT` is set by

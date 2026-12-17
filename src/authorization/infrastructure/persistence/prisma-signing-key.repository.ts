@@ -84,15 +84,17 @@ export class PrismaSigningKeyRepository extends SigningKeyRepository {
     tx: Tx,
     retiredKeyId: string,
     newCurrentKey: SigningKey,
+    retiredKeyExpiresAt: Date,
   ): Promise<SigningKey> {
     const client = tx as PrismaTx;
-    // Retire the old one in the same transaction.
+    // Retire the old one in the same transaction. Its expiry is what
+    // drops it from the JWKS and from verification.
     await client.signingKey.update({
       where: { id: retiredKeyId },
       data: {
         isCurrent: false,
-        retiredAt: newCurrentKey.createdAt, // approximate; set below if needed
-        // expiresAt is set later by the use-case via the retire() method
+        retiredAt: newCurrentKey.createdAt,
+        expiresAt: retiredKeyExpiresAt,
       },
     });
     // Insert / update the new one as current.

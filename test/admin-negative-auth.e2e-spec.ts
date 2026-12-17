@@ -17,6 +17,10 @@
  *      lookup (V1.5 audit C5) deliberately distinguishes revoked from
  *      unknown so operators can diagnose; both stay 401 either way.
  *
+ * These routes exist ONLY on the admin listener (`AdminModule`, no
+ * `/v1` prefix); the last test pins that the public app does not serve
+ * them at all.
+ *
  * The default test env allowlist is `127.0.0.1/32,::1/128`
  * (`.env`), so with `trust proxy` enabled we simulate both sides of
  * the allowlist via `X-Forwarded-For`.
@@ -27,6 +31,7 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import request from 'supertest';
 import { PrismaClient } from '@prisma/client';
 import { PublicTestModule } from './public-test.module';
+import { AdminModule } from '../src/administration/administration.module';
 import { teardown } from './harness';
 import { IssueAdminApiKeyUseCase } from '../src/administration/application/use-cases/issue-admin-api-key.use-case';
 
@@ -42,7 +47,7 @@ describe('Admin surface negative auth (integration)', () => {
 
   beforeAll(async () => {
     module = await Test.createTestingModule({
-      imports: [PublicTestModule],
+      imports: [AdminModule],
     }).compile();
     app = module.createNestApplication();
     app.useGlobalPipes(
@@ -52,14 +57,6 @@ describe('Admin surface negative auth (integration)', () => {
         transform: true,
       }),
     );
-    app.setGlobalPrefix('v1', {
-      exclude: [
-        { path: 'health', method: 0 },
-        { path: 'ready', method: 0 },
-        { path: '.well-known/jwks.json', method: 0 },
-        'graphql',
-      ],
-    });
     // Trust proxy headers so `X-Forwarded-For` feeds `req.ip` and the
     // allowlist guard sees the simulated caller IP.
     (
@@ -103,7 +100,7 @@ describe('Admin surface negative auth (integration)', () => {
     // Even WITH a valid-looking Authorization header, the IP guard
     // runs first and the request never reaches key verification.
     const res = await request(app.getHttpServer())
-      .get('/v1/admin/audit-log')
+      .get('/admin/audit-log')
       .set('X-Forwarded-For', BLOCKED_IP)
       .set('authorization', `Bearer ${garbageToken}`);
 
@@ -120,7 +117,7 @@ describe('Admin surface negative auth (integration)', () => {
 
   it('rejects a missing Authorization header from an allowlisted IP (401, admin.auth.missing)', async () => {
     const res = await request(app.getHttpServer())
-      .post('/v1/admin/api-keys')
+      .post('/admin/api-keys')
       .set('X-Forwarded-For', ALLOWED_IP)
       .send({
         name: 'should-not-be-created',
@@ -133,7 +130,7 @@ describe('Admin surface negative auth (integration)', () => {
 
   it('rejects a garbage admin key (401, admin.auth.invalid)', async () => {
     const res = await request(app.getHttpServer())
-      .get('/v1/admin/audit-log')
+      .get('/admin/audit-log')
       .set('X-Forwarded-For', ALLOWED_IP)
       .set('authorization', `Bearer ${garbageToken}`);
 
@@ -143,7 +140,7 @@ describe('Admin surface negative auth (integration)', () => {
 
   it('rejects a revoked admin key (401, admin.api_key.revoked)', async () => {
     const res = await request(app.getHttpServer())
-      .get('/v1/admin/audit-log')
+      .get('/admin/audit-log')
       .set('X-Forwarded-For', ALLOWED_IP)
       .set('authorization', `Bearer ${revokedToken}`);
 
@@ -153,5 +150,25 @@ describe('Admin surface negative auth (integration)', () => {
     // operators can tell "rotated away" apart from "typo" in the logs.
     // Unknown/garbage stays at admin.auth.invalid; both are 401.
     expect(res.body.code).toBe('admin.api_key.revoked');
+  });
+
+  it('is not served by the public app at all (404 on /v1/admin/* and /admin/*)', async () => {
+    const publicModule = await Test.createTestingModule({
+      imports: [PublicTestModule],
+    }).compile();
+    const publicApp = publicModule.createNestApplication();
+    publicApp.setGlobalPrefix('v1');
+    await publicApp.init();
+    try {
+      for (const path of ['/v1/admin/audit-log', '/admin/audit-log']) {
+        const res = await request(publicApp.getHttpServer())
+          .get(path)
+          .set('authorization', `Bearer ${garbageToken}`);
+        expect(res.status).toBe(404);
+      }
+    } finally {
+      await publicApp.close();
+      await publicModule.close();
+    }
   });
 });

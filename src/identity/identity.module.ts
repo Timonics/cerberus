@@ -19,6 +19,7 @@ import { GetUserUseCase } from './application/use-cases/get-user.use-case';
 import { RegisterUserUseCase } from './application/use-cases/register-user.use-case';
 import { CreateOrganizationUseCase } from './application/use-cases/create-organization.use-case';
 import { CreateOwnOrganizationUseCase } from './application/use-cases/create-own-organization.use-case';
+import { AssignOrganizationOwnerUseCase } from './application/use-cases/assign-organization-owner.use-case';
 import { UpdateDisplayNameUseCase } from './application/use-cases/update-display-name.use-case';
 import { VerifySecondFactorUseCase } from './application/use-cases/verify-second-factor.use-case';
 import { MfaEnabledSessionRevoker } from './application/event-handlers/mfa-enabled-session-revocation.handler';
@@ -100,6 +101,7 @@ import { AppsModule } from '../apps/apps.module';
     RegisterUserUseCase,
     CreateOrganizationUseCase,
     CreateOwnOrganizationUseCase,
+    AssignOrganizationOwnerUseCase,
     ChangePasswordUseCase,
     EnableMfaUseCase,
     ConfirmMfaEnrollmentUseCase,
@@ -123,6 +125,7 @@ import { AppsModule } from '../apps/apps.module';
     RegisterUserUseCase,
     CreateOrganizationUseCase,
     CreateOwnOrganizationUseCase,
+    AssignOrganizationOwnerUseCase,
     ChangePasswordUseCase,
     EnableMfaUseCase,
     ConfirmMfaEnrollmentUseCase,

@@ -18,11 +18,8 @@
  *      with a domain error (invalid token) — anything except
  *      UNAUTHENTICATED/FORBIDDEN.
  *
- * `issueAdminApiKey` / `revokeAdminApiKey` are in the SDL but have NO
- * resolver implementation (dead SDL — the admin-key surface lives on
- * the REST controller behind the IP allowlist + admin-key guard). We
- * assert only that calling them does not succeed; the follow-up to
- * implement or remove them is tracked separately.
+ * Operator actions (admin API keys) are not part of this schema at all:
+ * they live only on the admin listener (REST), which has no GraphQL.
  */
 
 import { Test, TestingModule } from '@nestjs/testing';
@@ -125,8 +122,6 @@ describe('GraphQL mutation auth invariant (integration)', () => {
         'revokeSession',
         // admin
         'adminDisableUserMfa',
-        'issueAdminApiKey',
-        'revokeAdminApiKey',
       ]),
     );
   });
@@ -178,37 +173,6 @@ describe('GraphQL mutation auth invariant (integration)', () => {
         expect(code).toBe('FORBIDDEN');
       }
       expect(r.body.data).toBeNull();
-    },
-  );
-
-  it.each([
-    [
-      'issueAdminApiKey',
-      'issueAdminApiKey(input:{name:"dead-sdl"}) { apiKey }',
-    ],
-    ['revokeAdminApiKey', `revokeAdminApiKey(id:"${NIL_ID}")`],
-  ])(
-    'dead-SDL mutation %s cannot be invoked anonymously',
-    async (_name, field) => {
-      // No resolver is wired for these SDL fields — the call must fail
-      // somehow (non-null resolution error). If a future change wires a
-      // resolver, this test will still pass only if anonymous callers
-      // are rejected; a silent success here means a NEW public admin
-      // surface appeared without an auth gate — that must never happen.
-      const r = await gql(`mutation { ${field} }`);
-      expect(r.status).toBe(200);
-      const data = r.body.data as Record<string, unknown> | null | undefined;
-      const succeeded = data !== null && data !== undefined;
-      if (succeeded) {
-        // A resolver now exists — it must still refuse anonymous callers.
-        expect(errorCodes(r)).not.toHaveLength(0);
-        for (const code of errorCodes(r)) {
-          expect(['UNAUTHENTICATED', 'FORBIDDEN']).toContain(code);
-        }
-      } else {
-        expect(r.body.errors).toBeDefined();
-        expect(r.body.errors!.length).toBeGreaterThan(0);
-      }
     },
   );
 

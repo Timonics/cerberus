@@ -11,7 +11,7 @@
 import { IssueAdminApiKeyUseCase } from '../src/administration/application/use-cases/issue-admin-api-key.use-case';
 import { RevokeAdminApiKeyUseCase } from '../src/administration/application/use-cases/revoke-admin-api-key.use-case';
 import { Test, TestingModule } from '@nestjs/testing';
-import { PublicTestModule } from './public-test.module';
+import { AdminModule } from '../src/administration/administration.module';
 import { teardown } from './harness';
 
 describe('Admin API key lifecycle (integration)', () => {
@@ -21,7 +21,7 @@ describe('Admin API key lifecycle (integration)', () => {
 
   beforeAll(async () => {
     module = await Test.createTestingModule({
-      imports: [PublicTestModule],
+      imports: [AdminModule],
     }).compile();
     issueUc = module.get(IssueAdminApiKeyUseCase);
     revokeUc = module.get(RevokeAdminApiKeyUseCase);

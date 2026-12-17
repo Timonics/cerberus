@@ -10,8 +10,9 @@
  *      makes the caller OWNER, and MOVES the caller's account into it
  *      (V1 is single-org-per-user). 401 without a token; 409 when the
  *      slug is taken or violates slug rules.
- *   3. A colleague can then register with `organizationSlug` set to the
- *      new slug and joins as MEMBER.
+ *   3. Registration never joins an org by naming its slug (400), and
+ *      never makes anyone OWNER of an existing org. A colleague joins
+ *      through an app bound to the org, as MEMBER.
  *   4. GraphQL parity: `Identity.createOwnOrganization` mirrors the
  *      REST endpoint.
  *
@@ -55,11 +56,18 @@ describe('Self-service orgs + GET /me (HTTP)', () => {
   const password = 'correct horse battery 42!';
   const bodyOf = <T>(res: { body: unknown }): T => res.body as T;
 
-  const register = async (suffix: string, organizationSlug?: string) => {
+  const register = async (
+    suffix: string,
+    app_?: { appId: string; apiKey: string },
+  ) => {
     const email = uniqueEmail(`orgs-${suffix}`);
-    const res = await request(app.getHttpServer())
-      .post('/v1/identity/register')
-      .send({ email, password, organizationSlug });
+    let req = request(app.getHttpServer()).post('/v1/identity/register');
+    if (app_) {
+      req = req
+        .set('X-Cerberus-App-Id', app_.appId)
+        .set('X-Cerberus-App-Secret', app_.apiKey);
+    }
+    const res = await req.send({ email, password });
     expect(res.status).toBe(201);
     return { email, ...bodyOf<RegisterResp>(res) };
   };
@@ -186,7 +194,44 @@ describe('Self-service orgs + GET /me (HTTP)', () => {
     expect(res.body.code).toBe('domain.invariant_violation');
   });
 
-  it('colleague registers with the new slug and joins as MEMBER', async () => {
+  /** Register an app bound to `slug` (open outside production). */
+  const registerApp = async (slug: string) => {
+    const res = await request(app.getHttpServer())
+      .post('/v1/apps')
+      .send({
+        name: `app-${slug}`,
+        contactEmail: 'ops@cerberus.local',
+        ttlSeconds: 3600,
+        defaultOrgSlug: slug,
+      });
+    expect(res.status).toBe(201);
+    return {
+      appId: (res.body as { app: { id: string } }).app.id,
+      apiKey: (res.body as { apiKey: string }).apiKey,
+    };
+  };
+
+  it('registering with an organizationSlug is refused (400) — a slug grants nothing', async () => {
+    const slug = `closed-${Date.now().toString(36)}`;
+    const { email: founderEmail } = await register('closed-founder');
+    const founderToken = await login(founderEmail);
+    const org = await request(app.getHttpServer())
+      .post('/v1/identity/orgs')
+      .set('Authorization', `Bearer ${founderToken}`)
+      .send({ slug, name: 'Closed Org' });
+    expect(org.status).toBe(201);
+
+    const res = await request(app.getHttpServer())
+      .post('/v1/identity/register')
+      .send({
+        email: uniqueEmail('orgs-slug-joiner'),
+        password,
+        organizationSlug: slug,
+      });
+    expect(res.status).toBe(400);
+  });
+
+  it('colleague joins through an app bound to the org, as MEMBER', async () => {
     const slug = `team-${Date.now().toString(36)}`;
     const { email: founderEmail } = await register('team-founder');
     const founderToken = await login(founderEmail);
@@ -196,10 +241,10 @@ describe('Self-service orgs + GET /me (HTTP)', () => {
       .send({ slug, name: 'Team Org' });
     expect(org.status).toBe(201);
 
-    // Colleague registers against the slug — joins the SAME org.
+    const teamApp = await registerApp(slug);
     const { email, autoCreatedOrg, organizationId } = await register(
       'team-member',
-      slug,
+      teamApp,
     );
     expect(autoCreatedOrg).toBe(false);
     expect(organizationId).toBe(org.body.id);

@@ -204,7 +204,7 @@ All config is loaded from environment variables. The full set lives in
 | `GRAPHQL_INTROSPECTION` | on outside production, off in production | Enables the SDL introspection query. Decided by the env validator; these vars override. |
 | `GRAPHQL_PLAYGROUND` | on outside production, off in production | Enables the Apollo Sandbox / GraphQL tooling UI. |
 | `EMAIL_TRANSPORT` | `log` | `log` \| `smtp` \| `sendgrid`. `log` writes to stdout; `smtp` needs the SMTP_* block; `sendgrid` needs `SENDGRID_API_KEY`. |
-| `ADMIN_API_KEY_HASH` | empty | Initial value is empty — must be seeded directly via DB on first boot. V1.5 will add a CLI bootstrap command. |
+| `JWT_MFA_AUDIENCE` | `cerberus-mfa` | Audience of MFA-pending login tokens. Must differ from `JWT_AUDIENCE_DEFAULT`, so pending tokens fail verification everywhere an access token is expected. |
 | `ADMIN_IP_ALLOWLIST` | `127.0.0.1/32,::1/128` | CIDR list for the admin listener. |
 | `EMAIL_PUBLIC_URL` | `http://localhost:3000` | Used to build email-verification + password-reset links. |
 
@@ -248,8 +248,11 @@ Interactive: [`http://localhost:3001/admin/docs`](http://localhost:3001/admin/do
 
 All `/admin/*` endpoints require:
 
-1. `X-Cerberus-Admin-Api-Key: <key>` header
+1. `Authorization: Bearer <admin key>` (mint the first one with `npm run bootstrap -- --issue-admin-key <name>`)
 2. The caller IP is in the `ADMIN_IP_ALLOWLIST` CIDR list
+
+The admin routes exist only on the admin listener: the public port does
+not serve them.
 
 There is **no admin JWT** — operators use the API key directly.
 
@@ -290,11 +293,22 @@ npm run bootstrap -- --org-slug acme-org --org-name "Acme Corp" --issue-admin-ke
 # signing key: CREATED (kid …)
 # organization: CREATED (acme-org)
 # admin key: CREATED (id …)
-#   X-Cerberus-Admin-Api-Key: <shown ONCE — store it>
+#   Authorization: Bearer <shown ONCE — store it>
 ```
 
-Every step is idempotent: an existing signing key or organization is left
-alone; an admin key is minted only when `--issue-admin-key` is passed.
+The signing key and organization steps are idempotent; every
+`--issue-admin-key` run mints another key.
+
+Registering never makes anyone OWNER of an existing organization (and
+there is no way to join an org by naming its slug). Once the person who
+should own it has an account, assign them:
+
+```bash
+npm run bootstrap -- --org-slug acme-org --assign-owner owner@acme.com
+# owner: owner@acme.com is now OWNER of acme-org
+```
+
+They move into the org (V1 users belong to one org).
 
 Then register service apps over HTTP with that key as a Bearer token
 (required in production by `ProductionAdminGuard`). A service app that

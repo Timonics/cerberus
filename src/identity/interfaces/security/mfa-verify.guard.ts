@@ -7,46 +7,67 @@ import {
 import { Request } from 'express';
 import { JwtAuthGuard } from '../../../authorization/interfaces/security/jwt-auth.guard';
 import { UserPrincipal } from '../../../authorization/domain/value-objects/user-principal';
+import { VerifyMfaPendingTokenUseCase } from '../../../authorization/application/use-cases/verify-mfa-pending-token.use-case';
+import { DomainError } from '../../../shared/domain';
 
 /**
- * Guard for `POST /v1/identity/mfa/verify` (audit 2026-10-19 fix C1).
+ * Guard for `POST /v1/identity/mfa/verify`.
  *
- * The endpoint must accept EITHER:
+ * The endpoint accepts EITHER:
  *
- *   * a normal access JWT with scope `auth:write` (legacy callers that
- *     already hold a full token), OR
- *   * the `mfa:verify`-scoped pending token issued by login when MFA
- *     is still outstanding (the C1 flow — the caller has completed
- *     the first factor but owns no full-access token yet).
+ *   * the MFA-pending token login returns while a second factor is
+ *     owed (audience `JWT_MFA_AUDIENCE`, `typ: mfa_pending`). It may
+ *     only complete the session it was minted for: the body's
+ *     `sessionId` must equal the token's `sid`; OR
+ *   * a full user access token with scope `auth:write`.
  *
- * The standard `ScopesGuard` requires `auth:write` and would reject
- * pending tokens, so this guard delegates JWT verification to
- * `JwtAuthGuard` and then applies the scope alternation itself.
+ * No other endpoint accepts the pending token: it fails the
+ * access-token audience check everywhere else.
  */
 @Injectable()
 export class MfaVerifyGuard implements CanActivate {
-  /** Scopes that admit a caller to the MFA-verify endpoint. */
-  private static readonly ACCEPTED_SCOPES = ['auth:write', 'mfa:verify'];
-
-  public constructor(private readonly jwtAuthGuard: JwtAuthGuard) {}
+  public constructor(
+    private readonly jwtAuthGuard: JwtAuthGuard,
+    private readonly verifyMfaPendingToken: VerifyMfaPendingTokenUseCase,
+  ) {}
 
   public async canActivate(context: ExecutionContext): Promise<boolean> {
-    // Verifies the signature/issuer/audience/expiry and attaches the
-    // principal to req.user. Throws 401 on any token problem.
-    await this.jwtAuthGuard.canActivate(context);
+    const req = context
+      .switchToHttp()
+      .getRequest<Request & { user?: UserPrincipal }>();
 
-    const req = context.switchToHttp().getRequest<Request>();
-    const principal = (req as Request & { user?: UserPrincipal }).user;
+    const token = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1];
+    if (token) {
+      const pending = await this.verifyMfaPendingToken
+        .execute(token)
+        .catch(() => null);
+      if (pending) {
+        const body = req.body as { sessionId?: unknown } | undefined;
+        if (body?.sessionId !== pending.sessionId) {
+          throw new DomainError(
+            'authorization.token.invalid',
+            'This MFA token belongs to a different session',
+          );
+        }
+        req.user = {
+          userId: pending.userId,
+          organizationSlug: null,
+          role: null,
+          scopes: ['mfa:verify'],
+          expiresAt: pending.expiresAt,
+        };
+        return true;
+      }
+    }
+
+    // Not a pending token: it must be a full user access token.
+    await this.jwtAuthGuard.canActivate(context);
+    const principal = req.user;
     if (!principal) {
       throw new UnauthorizedException('Authentication required');
     }
-    const admitted = principal.scopes.some((s) =>
-      MfaVerifyGuard.ACCEPTED_SCOPES.includes(s),
-    );
-    if (!admitted) {
-      throw new UnauthorizedException(
-        'Missing required scope(s): auth:write or mfa:verify',
-      );
+    if (!principal.scopes.includes('auth:write')) {
+      throw new UnauthorizedException('Missing required scope(s): auth:write');
     }
     return true;
   }

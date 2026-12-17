@@ -207,6 +207,48 @@ describe('Authentication GraphQL resolver (login / refresh / logout)', () => {
     expect(login.accessToken).toBeNull();
     expect(login.refreshToken).toBeNull();
 
+    // The pending token is NOT an access token: GraphQL resolvers that
+    // only want a logged-in user refuse it (this used to be an MFA
+    // bypass — GraphQL checked no scopes)...
+    const pendingToken = login.mfaToken as string;
+    const meWithPending = await gql(
+      `{ me { email } }`,
+      undefined,
+      pendingToken,
+    );
+    expect(meWithPending.body.data).toBeNull();
+    expect(meWithPending.body.errors[0].extensions.code).toBe(
+      'UNAUTHENTICATED',
+    );
+    const changeWithPending = await gql(
+      `mutation { changePassword(input:{currentPassword:"${password}",newPassword:"another long password 9!"}) }`,
+      undefined,
+      pendingToken,
+    );
+    expect(changeWithPending.body.errors[0].extensions.code).toBe(
+      'UNAUTHENTICATED',
+    );
+    // ...and so does REST.
+    const restMe = await request(app.getHttpServer())
+      .get('/v1/identity/me')
+      .set('Authorization', `Bearer ${pendingToken}`);
+    expect(restMe.status).toBe(401);
+
+    // It only completes the session it was minted for.
+    const otherSession = await gql(
+      `mutation Verify($input: VerifyMfaInput!) {
+        verifyMfa(input: $input) { matched }
+      }`,
+      {
+        input: {
+          sessionId: '00000000-0000-0000-0000-000000000000',
+          code: authenticator.generate(secret),
+        },
+      },
+      pendingToken,
+    );
+    expect(otherSession.body.errors[0].extensions.code).toBe('UNAUTHENTICATED');
+
     // Complete via Identity.verifyMfa with the scoped token.
     const verify = await gql(
       `mutation Verify($input: VerifyMfaInput!) {

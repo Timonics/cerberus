@@ -1,28 +1,19 @@
-import {
-  IsEmail,
-  IsOptional,
-  IsString,
-  Length,
-  Matches,
-} from 'class-validator';
+import { IsEmail, IsOptional, IsString, Length } from 'class-validator';
 
 /**
  * Request body for `POST /v1/identity/register`.
  *
- * V1 supports three registration shapes:
+ * Where the new user lands:
  *
- *   1. **Public form (default).** Just `email` + `password`. The auth
- *      service extracts the email domain:
- *        a. If a domain row exists in `organization_domains`, the user
- *           joins that organization automatically.
- *        b. Otherwise, a new "personal" organization is auto-created.
+ *   * With valid `X-Cerberus-App-Id` / `X-Cerberus-App-Secret` headers,
+ *     in the app's default organization, as MEMBER.
+ *   * Otherwise in a new personal organization, as OWNER. Once the
+ *     email is verified, an organization that owns the email's domain
+ *     is joined as well.
  *
- *   2. **Org-scoped.** Include `organizationSlug`. The user joins that
- *      existing org. Used by consumer apps that embed the org slug as a
- *      hidden form field.
- *
- *   3. **Invite-redeem (V1.5).** `POST /v1/invitations/accept` with a
- *      token — handled by a separate endpoint.
+ * There is deliberately no `organizationSlug` field: knowing an org's
+ * slug must not be enough to join it. (The global ValidationPipe
+ * rejects unknown fields, so sending one is a 400.)
  *
  * `displayName` is always optional.
  *
@@ -36,20 +27,6 @@ export class RegisterUserDto {
   @IsString()
   @Length(12, 128, { message: 'password must be 12–128 characters' })
   public password!: string;
-
-  /**
-   * Optional. URL-safe identifier of the Organization the user is joining.
-   * If omitted, the auth service picks the org from the email domain
-   * (if registered) or creates a personal org.
-   */
-  @IsOptional()
-  @IsString()
-  @Matches(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/, {
-    message:
-      'organizationSlug must be lowercase letters/digits/hyphens, no leading/trailing hyphen',
-  })
-  @Length(3, 63, { message: 'organizationSlug must be 3–63 characters' })
-  public organizationSlug?: string;
 
   @IsOptional()
   @IsString()

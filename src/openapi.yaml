@@ -80,11 +80,13 @@ paths:
       tags: [Identity]
       summary: Register a new user
       description: |
-        Creates a new user. Org resolution priority:
-        1. organizationSlug from body
-        2. defaultOrgSlug of the app identified by X-Cerberus-App-Id
-        3. Email-domain match (OrganizationDomain table)
-        4. Auto-create personal org
+        Creates a new user. Where they land:
+        1. With valid X-Cerberus-App-Id / X-Cerberus-App-Secret headers:
+           the app's default organization, as MEMBER.
+        2. Otherwise: a new personal organization, as OWNER.
+        After email verification, an organization that owns the email's
+        domain (OrganizationDomain) is joined as well. There is no field
+        to name an organization: knowing a slug never grants membership.
       security: []
       parameters:
         - in: header
@@ -218,9 +220,14 @@ paths:
       description: |
         Called after `POST /v1/auth/login` returned
         `{ mfaRequired: true, mfaToken, sessionId }`. Send the
-        `mfaToken` as the bearer — it carries the `mfa:verify` scope
-        (a normal access token with `auth:write` is also accepted for
-        step-up flows).
+        `mfaToken` as the bearer and the same `sessionId` in the body —
+        the token only completes the session it was issued for. (A
+        normal access token with `auth:write` is also accepted for
+        step-up flows.)
+
+        The mfaToken is minted for its own audience (`JWT_MFA_AUDIENCE`,
+        default `cerberus-mfa`) with `typ: mfa_pending`, so no other
+        endpoint — and no resource server — accepts it.
 
         On success returns the real token pair
         `{ accessToken, refreshToken, mfaVerified: true }` — a fresh
@@ -444,7 +451,13 @@ paths:
                   access_token: { type: string }
                   token_type: { type: string, example: Bearer }
                   expires_in: { type: integer, example: 900 }
-                  refresh_token: { type: string }
+                  refresh_token:
+                    type: string
+                    description: |
+                      password and refresh_token grants only. For
+                      refresh_token this is a NEW token: the presented
+                      one is spent, and replaying it later revokes the
+                      session (same rotation as POST /v1/auth/refresh).
                   scope: { type: string }
 
   /v1/oauth/introspect:
@@ -725,9 +738,6 @@ components:
         email: { type: string, format: email, maxLength: 320 }
         password: { type: string, minLength: 12, maxLength: 128, format: password }
         displayName: { type: string, maxLength: 80 }
-        organizationSlug:
-          type: string
-          pattern: '^[a-z0-9-]{3,32}$'
 
     RegisterUserResult:
       type: object
@@ -837,7 +847,7 @@ components:
         mfaRequired: { type: boolean }
         mfaToken:
           type: string
-          description: 'Present only when mfaRequired=true — scoped JWT (scope mfa:verify) for POST /v1/identity/mfa/verify. Never present alongside the token pair.'
+          description: 'Present only when mfaRequired=true — a JWT for the MFA audience (typ mfa_pending), accepted only by POST /v1/identity/mfa/verify for this sessionId. Never present alongside the token pair.'
       required: [refreshToken, sessionId, userId, familyId, expiresAt, mfaRequired]
 
     RefreshResult:

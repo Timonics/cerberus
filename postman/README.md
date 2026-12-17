@@ -22,9 +22,10 @@ REST endpoint plus the full GraphQL surface (`POST /graphql`).
 Run in order:
 
 1. **Health → GET /health** — confirm the server is up.
-2. **OAuth2 → POST /v1/oauth/admin/keys/rotate** — only needed if your DB
-   has no signing key yet (first run after `prisma migrate deploy`).
-   The test script auto-saves `{{kid}}`.
+2. **Signing key** — on a fresh database, run `npm run bootstrap` once
+   (it creates the first signing key). Rotation is an operator action on
+   the admin listener (`POST /admin/keys/rotate`), not part of this
+   public collection.
 3. **OAuth2 → POST /v1/oauth/token — password grant** — fills
    `{{bearerToken}}` and `{{refreshToken}}`.
 4. **Identity → POST /v1/identity/register** — creates a user, fills

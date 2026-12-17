@@ -21,6 +21,7 @@ import { RevokeSessionUseCase } from '../../../authentication/application/use-ca
 import { DisableMfaUseCase } from '../../application/use-cases/disable-mfa.use-case';
 import { GetUserUseCase } from '../../application/use-cases/get-user.use-case';
 import { CreateOwnOrganizationUseCase } from '../../application/use-cases/create-own-organization.use-case';
+import { MFA_PENDING_TOKEN_TYPE } from '../../../authorization/domain/value-objects/token-types';
 import {
   RegisterInput,
   ChangePasswordInput,
@@ -38,7 +39,7 @@ import {
  * the same use-cases the REST endpoints call.
  *
  * Auth: all methods except `register` and `health` require a valid
- * bearer token (decorated with `@AuthGuard()`).
+ * bearer token (decorated with `@AuthGuard({ scopes })`).
  */
 @Resolver()
 export class IdentityResolver {
@@ -71,7 +72,7 @@ export class IdentityResolver {
     return true;
   }
 
-  @AuthGuard()
+  @AuthGuard({ scopes: ['auth:read'] })
   @Query(() => 'User', {
     description:
       'The currently-authenticated user. Returns the User aggregate, including organization and MFA status.',
@@ -177,7 +178,6 @@ export class IdentityResolver {
     const result = await this.registerUserUc.execute({
       email: input.email,
       password: input.password,
-      organizationSlug: input.organizationSlug ?? undefined,
       appDefaultOrgSlug,
       displayName: input.displayName ?? undefined,
     });
@@ -190,10 +190,10 @@ export class IdentityResolver {
     };
   }
 
-  @AuthGuard()
+  @AuthGuard({ scopes: ['auth:write'] })
   @Mutation(() => 'CreateOwnOrganizationPayload', {
     description:
-      'Create a new organization for the authenticated user. The caller becomes OWNER and their account moves into the new org (V1 is single-org-per-user, so they leave their previous org). Colleagues can then register with `organizationSlug` set to the new slug. Fails with a conflict when the slug is already taken.',
+      'Create a new organization for the authenticated user. The caller becomes OWNER and their account moves into the new org (V1 is single-org-per-user, so they leave their previous org). Colleagues join through an app bound to the org; registering never joins an org by its slug. Fails with a conflict when the slug is already taken.',
   })
   public async createOwnOrganization(
     @CurrentUser() user: { sub: string },
@@ -212,7 +212,7 @@ export class IdentityResolver {
     };
   }
 
-  @AuthGuard()
+  @AuthGuard({ scopes: ['auth:write'] })
   @Mutation(() => Boolean, {
     description:
       "Change the authenticated user's password. Emits identity.password.changed; all the user's live sessions are revoked.",
@@ -229,7 +229,7 @@ export class IdentityResolver {
     return true;
   }
 
-  @AuthGuard()
+  @AuthGuard({ scopes: ['auth:write'] })
   @Mutation(() => 'User', {
     description:
       "Update the authenticated user's display name. Pass `clearDisplayName: true` to remove it.",
@@ -261,7 +261,7 @@ export class IdentityResolver {
     };
   }
 
-  @AuthGuard()
+  @AuthGuard({ scopes: ['auth:write'] })
   @Mutation(() => 'MfaEnrollment', {
     description:
       'Begin MFA enrollment. Requires the current password (fresh auth) — verified before the enrollment is created. Returns the TOTP secret and 10 recovery codes (each returned ONCE).',
@@ -281,7 +281,7 @@ export class IdentityResolver {
     };
   }
 
-  @AuthGuard()
+  @AuthGuard({ scopes: ['auth:write'] })
   @Mutation(() => Boolean, {
     description: 'Confirm MFA enrollment with a 6-digit TOTP code.',
   })
@@ -296,7 +296,7 @@ export class IdentityResolver {
     return true;
   }
 
-  @AuthGuard()
+  @AuthGuard({ scopes: ['auth:write'] })
   @Mutation(() => Boolean, {
     description:
       'Disable MFA entirely. Requires a valid TOTP code (prevents unauthorized disable).',
@@ -312,15 +312,21 @@ export class IdentityResolver {
     return true;
   }
 
-  @AuthGuard()
+  @AuthGuard({ scopes: ['auth:write'], allowMfaPending: true })
   @Mutation(() => 'VerifyMfaResult', {
     description:
       'Verify a TOTP code or 10-character recovery code for a pending MFA login and complete it. Returns the matched type plus the real token pair — GraphQL parity with POST /v1/identity/mfa/verify.',
   })
   public async verifyMfa(
-    @CurrentUser() user: { sub: string },
+    @CurrentUser() user: { sub: string; typ: string | null; sid?: string },
     @Args('input') input: VerifyMfaInput,
   ) {
+    // A pending token may only complete the session it was minted for.
+    if (user.typ === MFA_PENDING_TOKEN_TYPE && user.sid !== input.sessionId) {
+      throw new GqlUnauthenticatedException(
+        'This MFA token belongs to a different session',
+      );
+    }
     try {
       const result = await this.completeMfaVerificationUc.execute({
         userId: user.sub,
@@ -348,7 +354,7 @@ export class IdentityResolver {
   // Sessions (V1.5)
   // ---------------------------------------------------------------------------
 
-  @AuthGuard()
+  @AuthGuard({ scopes: ['auth:read'] })
   @Query(() => '[Session!]!', {
     description: "List the calling user's active sessions.",
   })
@@ -366,7 +372,7 @@ export class IdentityResolver {
     }));
   }
 
-  @AuthGuard()
+  @AuthGuard({ scopes: ['auth:write'] })
   @Mutation(() => 'Boolean', {
     description:
       'Revoke a specific session by ID. Cross-user revoke is rejected.',

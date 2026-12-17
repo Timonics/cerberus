@@ -90,14 +90,6 @@ input RegisterInput {
   """
   password: String!
 
-  """
-  Optional. If supplied, the new user joins the organization with this
-  slug. If omitted, the server looks up an organization via the email
-  domain (matched against `OrganizationDomain` table) and finally
-  falls back to creating a personal org.
-  """
-  organizationSlug: String
-
   """Optional. Default display name. Empty string is rejected; omit the field entirely to skip."""
   displayName: String
 }
@@ -114,15 +106,15 @@ type RegisterPayload {
   """The user's email address."""
   email: String!
 
-  """The new (or existing, when joining by slug) organization."""
+  """The organization the user joined: the app's org, or a new personal one."""
   organizationId: ID!
 
   """The organization's slug. URL-safe. Unique across all orgs in V1."""
   organizationSlug: String!
 
   """
-  True when no explicit organizationSlug was supplied and no domain
-  matched, so a personal workspace was auto-created.
+  True when the request carried no app credentials, so a personal
+  workspace was auto-created (the user is its OWNER).
   """
   autoCreatedOrg: Boolean!
 }
@@ -135,8 +127,8 @@ previous org — typically the auto-created personal one).
 """
 input CreateOwnOrganizationInput {
   """
-  Lowercase, URL-safe, unique slug (3–80 chars). Colleagues will
-  register with `organizationSlug` set to this value to join.
+  Lowercase, URL-safe, unique slug (3–80 chars). Colleagues join
+  through an app bound to the org; registering never joins by slug.
   """
   slug: String!
 
@@ -314,11 +306,10 @@ type Mutation {
   layer (10 registrations / minute / IP via the global GraphQL
   throttle guard).
 
-  Returns the new user + their organization. If `organizationSlug`
-  was supplied, the user joins that organization. Otherwise, when the
-  request carries valid `X-Cerberus-App-Id` + `X-Cerberus-App-Secret`
-  headers, the user joins that app's default organization; when neither
-  is present the server falls back to creating a personal org.
+  Returns the new user + their organization. When the request carries
+  valid `X-Cerberus-App-Id` + `X-Cerberus-App-Secret` headers, the user
+  joins that app's default organization as MEMBER; otherwise a personal
+  org is created and the user is its OWNER.
 
   The two app-credential headers must be sent together — sending only
   one is an error, and invalid credentials fail the whole registration
@@ -332,9 +323,8 @@ type Mutation {
 
   The caller becomes the org's OWNER and their account moves into it
   (V1 is single-org-per-user, so they leave their previous org —
-  typically the auto-created personal one). Colleagues can then
-  register with `organizationSlug` set to the new slug to join; the
-  first joiner after the founder gets MEMBER.
+  typically the auto-created personal one). Colleagues join through
+  an app bound to the org; registering never joins an org by its slug.
 
   Fails with a conflict when the slug is already taken.
   """

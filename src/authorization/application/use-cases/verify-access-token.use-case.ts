@@ -3,6 +3,10 @@ import { ConfigService } from '@nestjs/config';
 import { DomainError } from '../../../shared/domain/errors/domain-error';
 import { JwtSignerService } from '../../infrastructure/crypto/jwt-signer.service';
 import { AppConfig } from '../../../config/configuration';
+import {
+  ACCESS_TOKEN_TYPES,
+  APP_TOKEN_TYPE,
+} from '../../domain/value-objects/token-types';
 
 export interface VerifyAccessTokenOptions {
   /**
@@ -92,7 +96,15 @@ export class VerifyAccessTokenUseCase {
     }
 
     const tokenType = typeof payload.typ === 'string' ? payload.typ : null;
-    if (tokenType === 'app' && options?.allowAppTokens !== true) {
+    // Tokens minted before `typ` existed carry none and are user tokens;
+    // any other unknown `typ` is refused.
+    if (tokenType !== null && !ACCESS_TOKEN_TYPES.has(tokenType)) {
+      throw new DomainError(
+        'authorization.token.invalid',
+        'Token is not an access token',
+      );
+    }
+    if (tokenType === APP_TOKEN_TYPE && options?.allowAppTokens !== true) {
       throw new DomainError(
         'authorization.token.invalid',
         'Token is not valid for this endpoint',

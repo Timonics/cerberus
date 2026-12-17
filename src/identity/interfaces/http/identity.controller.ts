@@ -127,7 +127,6 @@ export class IdentityController {
     return this.registerUserUc.execute({
       email: body.email,
       password: body.password,
-      organizationSlug: body.organizationSlug,
       appDefaultOrgSlug,
       displayName: body.displayName ?? null,
       ipAddress: ip,
@@ -150,7 +149,8 @@ export class IdentityController {
    * Self-service organization creation. The caller becomes OWNER of the
    * new org and their account moves into it (V1 is single-org-per-user;
    * they leave their previous org, typically the auto-created personal
-   * one). Colleagues can then register with `organizationSlug=<slug>`.
+   * one). Colleagues join through an app bound to the org (or, later,
+   * an invitation); registering never joins an org by its slug.
    *
    *   201 → { id, slug, name }
    *   409 → slug already taken

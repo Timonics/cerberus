@@ -29,6 +29,8 @@ export interface GraphqlContext {
      * opts app tokens into context population.
      */
     readonly typ: string | null;
+    /** Only on an MFA-pending token: the session it may complete. */
+    readonly sid?: string;
   };
 }
 
@@ -52,6 +54,7 @@ export async function populateGraphqlAuth(
     scopes: ReadonlyArray<string>;
     jti: string;
     typ: string | null;
+    sid?: string;
   }>,
 ): Promise<void> {
   const header = context.req.headers.authorization;

@@ -34,6 +34,9 @@ export const AUDIT_EVENT_TYPES = [
   'admin.user.mfa_disabled',
   'admin.audit.searched',
   'admin.organization.created',
+  // An operator made an existing user an org's OWNER (registration
+  // never grants ownership of an existing org).
+  'admin.organization.owner_assigned',
   // Apps (V1.5+)
   'apps.app.registered',
   'apps.app.key_rotated',

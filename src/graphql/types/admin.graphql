@@ -5,45 +5,11 @@
 # API-key + IP-allowlist gated). The GraphQL path lets admin web
 # consoles use the same backend without writing fetch boilerplate.
 #
-# V1.5: every mutation requires admin auth (Authorization: Bearer
-# <admin-scoped JWT> + X-Admin-Api-Key + IP allowlist). The admin key
-# is supplied via `X-Cerberus-Admin-Api-Key` header.
+# These operations are ORG administration: an OWNER/ADMIN user acting
+# on their own organization with their normal access token (`org:admin`
+# scope). Platform operators use admin API keys on the admin listener
+# (REST, port 3001), which has no GraphQL endpoint.
 # =============================================================================
-
-# A registered admin API key. The plaintext is shown ONCE at issue
-# time (issueAdminApiKey mutation). V1.5 replaces it with the existing
-# argon2id Argon2AdminApiKeyHasher.
-type AdminApiKey {
-  id: ID!
-  name: String!
-  role: AdminRole!
-  lastUsedAt: String
-  expiresAt: String
-  revokedAt: String
-  revokedReason: String
-  createdBy: String
-  createdAt: String!
-}
-
-enum AdminRole {
-  ADMIN
-  SUPER_ADMIN
-}
-
-input IssueAdminApiKeyInput {
-  """Operator-supplied label. 3-80 chars."""
-  name: String!
-  """Days the key lives. Defaults to 365."""
-  ttlSeconds: Int = 31536000
-  """Free-form note (audit log only)."""
-  notes: String
-}
-
-type IssueAdminApiKeyPayload {
-  key: AdminApiKey!
-  """Plaintext key — shown ONLY here, never retrievable again."""
-  apiKey: String!
-}
 
 input AdminDisableUserMfaInput {
   userId: ID!
@@ -79,18 +45,7 @@ input AdminAuditSearchInput {
   offset: Int = 0
 }
 
-type AdminHealth {
-  status: String!
-  surface: String!
-}
-
 extend type Query {
-  """Admin surface liveness probe."""
-  adminHealth: AdminHealth!
-
-  """List all admin API keys (live + revoked)."""
-  adminApiKeys: [AdminApiKey!]!
-
   """Look up a specific user as admin, restricted to the caller's organization. Requires `org:admin` scope."""
   adminUser(id: ID!): AdminUserView!
 
@@ -99,12 +54,6 @@ extend type Query {
 }
 
 extend type Mutation {
-  """Mint a new admin API key. Returns plaintext exactly once."""
-  issueAdminApiKey(input: IssueAdminApiKeyInput!): IssueAdminApiKeyPayload!
-
-  """Revoke an admin API key. Soft-revoke (idempotent)."""
-  revokeAdminApiKey(id: ID!): Boolean!
-
   """Admin override: disable a user's MFA. Writes `admin.user.mfa_disabled` audit log."""
   adminDisableUserMfa(input: AdminDisableUserMfaInput!): AdminDisableUserMfaPayload!
 }

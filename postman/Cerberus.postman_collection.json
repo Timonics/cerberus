@@ -1,13 +1,13 @@
 {
   "info": {
-    "_postman_id": "cerberus-8spqfi7yx",
+    "_postman_id": "cerberus-ny7r5bl5y",
     "name": "Cerberus",
     "description": "Full REST + GraphQL surface for the Cerberus auth service.\n\n**Setup**\n1. Import `Cerberus.dev.postman_environment.json`.\n2. Set `baseUrl` to your running server (default `http://localhost:3000`).\n3. Run `OAuth2 > POST /v1/oauth/token — password grant` — the test script auto-saves the bearer token into the env.\n\n**Conventions**\n- Every authenticated REST endpoint expects `Authorization: Bearer {{bearerToken}}`.\n- Phase-11 placeholder endpoints (change-password, MFA, audit-log/me, update-display-name) expect `Authorization: {{userId}}` instead.\n- TOTP codes are auto-computed by the prerequest script of `/mfa/confirm`, `/mfa/disable`, `/mfa/verify`, and the GraphQL MFA mutations.\n- GraphQL endpoints all hit `POST /graphql`; the request body is a `{query, variables}` envelope.\n- Error responses include `code` (REST) or `extensions.code` (GraphQL) with stable strings — switch on those in client code.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
     {
-      "id": "6muimkpcv",
+      "id": "5u77jxkjk",
       "name": "Health",
       "description": "",
       "item": [
@@ -78,12 +78,12 @@
       ]
     },
     {
-      "id": "vd9budct8",
+      "id": "y6kw56fk3",
       "name": "Auth",
       "description": "",
       "item": [
         {
-          "id": "jryubhmwm",
+          "id": "oqqln1sfx",
           "name": "Public",
           "description": "",
           "item": [
@@ -278,7 +278,7 @@
           ]
         },
         {
-          "id": "jx1qysego",
+          "id": "iu7krfukf",
           "name": "Sessions (V1: Authorization placeholder)",
           "description": "",
           "item": [
@@ -397,7 +397,7 @@
       ]
     },
     {
-      "id": "vyw413iw3",
+      "id": "2tt7p4pbp",
       "name": "OAuth2 (RFC 6749 / 7662 / 7009)",
       "description": "",
       "item": [
@@ -666,58 +666,16 @@
               }
             }
           ]
-        },
-        {
-          "name": "POST /v1/oauth/admin/keys/rotate",
-          "request": {
-            "method": "POST",
-            "header": [],
-            "body": null,
-            "url": {
-              "raw": "{{baseUrl}}/v1/oauth/admin/keys/rotate",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v1",
-                "oauth",
-                "admin",
-                "keys",
-                "rotate"
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            },
-            "description": "Operator-only. Mint a new RSA signing key. The previous key is retired with a grace window."
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status 2xx\", () => pm.expect(pm.response.code).to.be.below(300));",
-                  "const json = pm.response.json();",
-                  "if (json && typeof json === \"object\") {",
-                  "  const reqId = pm.response.headers.get(\"x-request-id\");",
-                  "  if (reqId) pm.collectionVariables.set(\"lastRequestId\", reqId);",
-                  "}",
-                  "pm.collectionVariables.set(\"kid\", pm.response.json().kid);"
-                ]
-              }
-            }
-          ]
         }
       ]
     },
     {
-      "id": "yh0wbqhah",
+      "id": "2q9946qc2",
       "name": "Identity",
       "description": "",
       "item": [
         {
-          "id": "jxpb0x02b",
+          "id": "8rfdmzn3m",
           "name": "Public",
           "description": "",
           "item": [
@@ -733,7 +691,7 @@
                 ],
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"email\": \"alice@example.com\",\n  \"password\": \"correct-horse-battery-staple\",\n  \"organizationSlug\": \"\",\n  \"displayName\": \"Alice Example\"\n}",
+                  "raw": "{\n  \"email\": \"alice@example.com\",\n  \"password\": \"correct-horse-battery-staple\",\n  \"displayName\": \"Alice Example\"\n}",
                   "options": {
                     "language": {
                       "json": {}
@@ -780,7 +738,7 @@
           ]
         },
         {
-          "id": "2wjlplotc",
+          "id": "cllqqi6vr",
           "name": "Authenticated (Bearer JWT — V1.5)",
           "description": "",
           "item": [
@@ -1279,12 +1237,12 @@
       ]
     },
     {
-      "id": "oljm7jnkr",
+      "id": "wn5pbczw4",
       "name": "Engagement",
       "description": "",
       "item": [
         {
-          "id": "swduzt5ck",
+          "id": "pdnrx78ov",
           "name": "Public",
           "description": "",
           "item": [
@@ -1445,7 +1403,7 @@
           ]
         },
         {
-          "id": "jd9hjqktz",
+          "id": "lfdulrbks",
           "name": "Authenticated",
           "description": "",
           "item": [
@@ -1539,7 +1497,7 @@
       ]
     },
     {
-      "id": "qi6egx7bl",
+      "id": "8281vvevi",
       "name": "GraphQL (POST /graphql)",
       "description": "",
       "item": [
@@ -2280,12 +2238,12 @@
       ]
     },
     {
-      "id": "ecla61m4p",
+      "id": "q7hho97tt",
       "name": "Examples — chained flows",
       "description": "",
       "item": [
         {
-          "id": "3iv2g50hq",
+          "id": "g8lz2gew9",
           "name": "1. New user happy path",
           "description": "",
           "item": [
@@ -2510,7 +2468,7 @@
           ]
         },
         {
-          "id": "8n267d12l",
+          "id": "1wv548z1h",
           "name": "2. Password reset flow",
           "description": "",
           "item": [

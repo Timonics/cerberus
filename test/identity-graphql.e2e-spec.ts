@@ -126,14 +126,22 @@ describe('Identity GraphQL query coverage (V1.7)', () => {
     // revoke + getUser tests. Post-H-2, getUser/adminUser enforce an
     // org boundary — a user in a different (auto-created personal)
     // org would return null. Joining the primary user's org keeps
-    // both tests meaningful.
+    // both tests meaningful. Registration can't name an org, so the
+    // second user joins through an app bound to it.
+    const orgApp = await request(app.getHttpServer())
+      .post('/v1/apps')
+      .send({
+        name: `identity-gql-${Date.now()}`,
+        contactEmail: 'ops@cerberus.local',
+        ttlSeconds: 3600,
+        defaultOrgSlug: reg.body.organizationSlug,
+      })
+      .expect(201);
     const reg2 = await request(app.getHttpServer())
       .post('/v1/identity/register')
-      .send({
-        email: secondEmail,
-        password,
-        organizationSlug: reg.body.organizationSlug,
-      })
+      .set('X-Cerberus-App-Id', orgApp.body.app.id)
+      .set('X-Cerberus-App-Secret', orgApp.body.apiKey)
+      .send({ email: secondEmail, password })
       .expect(201);
     secondUserId = reg2.body.userId;
     // Promote the primary user to OWNER for the org:admin test.

@@ -24,7 +24,6 @@ type AnyInput = { [key: string]: any };
 export interface RegisterInput extends AnyInput {
   email: string;
   password: string;
-  organizationSlug?: string;
   displayName?: string;
 }
 

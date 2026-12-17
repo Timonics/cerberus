@@ -367,12 +367,6 @@ const oauthFolder = folder('OAuth2 (RFC 6749 / 7662 / 7009)', [
     description: 'JWKS document with all currently-verifying public keys. Resource servers fetch this on startup.',
     tests: 'pm.test("Status 200", () => pm.expect(pm.response.code).to.eql(200));\npm.collectionVariables.set("kid", pm.response.json().keys[0].kid);',
   }),
-  req('POST /v1/oauth/admin/keys/rotate', {
-    method: 'POST',
-    path: '/v1/oauth/admin/keys/rotate',
-    description: 'Operator-only. Mint a new RSA signing key. The previous key is retired with a grace window.',
-    tests: `${STANDARD_TESTS}\npm.collectionVariables.set("kid", pm.response.json().kid);`,
-  }),
 ]);
 
 const identityFolder = folder('Identity', [
@@ -387,7 +381,6 @@ const identityFolder = folder('Identity', [
         raw: JSON.stringify({
           email: 'alice@example.com',
           password: 'correct-horse-battery-staple',
-          organizationSlug: '',
           displayName: 'Alice Example',
         }, null, 2),
         options: { language: { json: {} } },

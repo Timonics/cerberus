@@ -15,7 +15,7 @@ import { EngagementModule } from './engagement/engagement.module';
 import { AppsModule } from './apps/apps.module';
 import { ServicesModule } from './services/services.module';
 import { GraphqlModule } from './graphql/graphql.module';
-import { AdminModule } from './administration/administration.module';
+import { OrgAdministrationModule } from './administration/org-administration.module';
 import { CleanupModule } from './cleanup/cleanup.module';
 import { DomainErrorFilter } from './shared/interfaces/domain-error.filter';
 
@@ -53,7 +53,9 @@ import { DomainErrorFilter } from './shared/interfaces/domain-error.filter';
     AuthorizationModule,
     EngagementModule,
     AppsModule,
-    AdminModule,
+    // Org-level administration only. The operator plane (`AdminModule`)
+    // is the admin listener's own root module — never import it here.
+    OrgAdministrationModule,
     ServicesModule,
     GraphqlModule,
     CleanupModule,

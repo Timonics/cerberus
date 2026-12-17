@@ -12,6 +12,7 @@ import {
   SIGNING_KEY_REPOSITORY,
   SigningKeyRepository,
 } from '../../../authorization/domain/ports/signing-key.repository.port';
+import { MFA_PENDING_TOKEN_TYPE } from '../../../authorization/domain/value-objects/token-types';
 
 export interface MintMfaPendingTokenInput {
   /** The user who completed the first factor. */
@@ -31,8 +32,10 @@ export interface MintMfaPendingTokenInput {
  *
  *   * is signed by the same `JwtSignerService` as access tokens
  *     (RS256, current signing key);
- *   * carries `scope: 'mfa:verify'` so resource servers reject it for
- *     anything else;
+ *   * is minted for `JWT_MFA_AUDIENCE` with `typ: mfa_pending`, so
+ *     every verifier of normal access tokens (our guards, auth-guard,
+ *     resource servers) rejects it on the audience alone;
+ *   * carries `scope: 'mfa:verify'`;
  *   * carries `sub` = userId and `sid` = sessionId so the verify
  *     endpoint can bind the challenge to the pending session;
  *   * lives for `MFA_PENDING_TOKEN_TTL` seconds (default 600).
@@ -56,9 +59,12 @@ export class MintMfaPendingTokenUseCase {
     >('mfa.pendingTokenTtlSeconds');
     const issuer =
       this.configService.getOrThrow<AppConfig['jwt']['issuer']>('jwt.issuer');
-    const audience = this.configService.getOrThrow<
-      AppConfig['jwt']['audienceDefault']
-    >('jwt.audienceDefault');
+    // Its own audience: verifiers of normal access tokens (our guards,
+    // auth-guard, resource servers) reject it on `aud` alone.
+    const audience =
+      this.configService.getOrThrow<AppConfig['jwt']['mfaAudience']>(
+        'jwt.mfaAudience',
+      );
 
     return this.txRunner.run<string>(async (tx: Tx) => {
       const key = await this.keyRepo.getCurrent(tx);
@@ -70,9 +76,9 @@ export class MintMfaPendingTokenUseCase {
       }
       return this.jwtSigner.sign({
         payload: {
-          // V1.7 (audit H-3): user-bound token — guards discriminate
-          // on `typ` and reject `typ: 'app'` on user routes.
-          typ: 'user',
+          // Not a user access token: only the MFA verify endpoints
+          // accept it, and only for the session in `sid`.
+          typ: MFA_PENDING_TOKEN_TYPE,
           sub: input.userId,
           sid: input.sessionId,
           scope: 'mfa:verify',

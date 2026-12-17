@@ -11,9 +11,11 @@ import {
   TransactionRunner,
   Tx,
 } from '../../../shared/domain';
+import { ConfigService } from '@nestjs/config';
+import { AppConfig } from '../../../config/configuration';
 import {
-  DEFAULT_VERIFICATION_GRACE_SECONDS,
   SigningKey,
+  retiredKeyExpiresAt,
 } from '../../domain/aggregates/signing-key';
 import {
   SIGNING_KEY_REPOSITORY,
@@ -56,7 +58,20 @@ export class RotateSigningKeyUseCase {
     @Inject(RSA_KEY_PAIR_GENERATOR)
     private readonly keyPairGen: RsaKeyPairGenerator,
     private readonly jwtSigner: JwtSignerService,
+    private readonly config: ConfigService,
   ) {}
+
+  /** The longest lifetime of any token a signing key signs. */
+  private longestTokenTtlSeconds(): number {
+    return Math.max(
+      this.config.getOrThrow<AppConfig['jwt']['accessTokenTtl']>(
+        'jwt.accessTokenTtl',
+      ),
+      this.config.getOrThrow<AppConfig['mfa']['pendingTokenTtlSeconds']>(
+        'mfa.pendingTokenTtlSeconds',
+      ),
+    );
+  }
 
   public async execute(): Promise<RotateSigningKeyResult> {
     const { privatePem, publicPem, kid } = await this.keyPairGen.generate();
@@ -83,7 +98,15 @@ export class RotateSigningKeyUseCase {
           // Rotate atomically: mark old as retired, save new as current.
           // The repo's `rotate` does both in one transaction.
           const rotatedNew = currentKey
-            ? await this.keyRepo.rotate(tx, currentKey.id, newKey)
+            ? await this.keyRepo.rotate(
+                tx,
+                currentKey.id,
+                newKey,
+                retiredKeyExpiresAt(
+                  newKey.createdAt,
+                  this.longestTokenTtlSeconds(),
+                ),
+              )
             : await this.keyRepo.save(tx, newKey);
 
           return {
@@ -122,7 +145,6 @@ export class RotateSigningKeyUseCase {
     );
 
     void this.eventBus; // tokens don't emit events; reserved for audit
-    void DEFAULT_VERIFICATION_GRACE_SECONDS; // referenced in repo via constant
     return result;
   }
 }

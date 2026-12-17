@@ -1,4 +1,4 @@
-import { Global, Module } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { AppLoggerModule } from '../common/logger/app-logger.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { IdentityModule } from '../identity/identity.module';
@@ -15,8 +15,7 @@ import { DomainErrorFilter } from '../shared/interfaces/domain-error.filter';
 import { IssueAdminApiKeyUseCase } from './application/use-cases/issue-admin-api-key.use-case';
 import { RevokeAdminApiKeyUseCase } from './application/use-cases/revoke-admin-api-key.use-case';
 import { VerifyAdminApiKeyUseCase } from './application/use-cases/verify-admin-api-key.use-case';
-import { AdminDisableUserMfaUseCase } from './application/use-cases/admin-disable-user-mfa.use-case';
-import { AdminSearchAuditLogUseCase } from './application/use-cases/admin-search-audit-log.use-case';
+import { OrgAdministrationModule } from './org-administration.module';
 import {
   ADMIN_API_KEY_HASHER,
   AdminApiKeyHasher,
@@ -28,7 +27,6 @@ import { AdminController } from './interfaces/http/admin.controller';
 import { ServicesAdminController } from './interfaces/http/services-admin.controller';
 import { AdminHealthController } from './interfaces/http/admin-health.controller';
 import { AdminApiKeyGuard } from './interfaces/security/admin-api-key.guard';
-import { AdminGraphqlResolver } from './interfaces/graphql/admin.resolver';
 import { IpAllowlistGuard } from './interfaces/security/ip-allowlist.guard';
 import { OAuthAdminController } from './interfaces/http/oauth-admin.controller';
 
@@ -40,7 +38,13 @@ import { OAuthAdminController } from './interfaces/http/oauth-admin.controller';
 export const ADMIN_IP_ALLOWLIST = Symbol('ADMIN_IP_ALLOWLIST');
 
 /**
- * Administration bounded context — Nest wiring.
+ * Operator plane — the root module of the admin listener.
+ *
+ * ONLY the admin NestApplication (`apps/admin-app.ts`) and the
+ * bootstrap CLI load this module; the public `AppModule` must never
+ * import it, or the operator routes would also be served on the public
+ * port. (Org-level administration by OWNER/ADMIN users lives in
+ * `OrgAdministrationModule`, which the public app does load.)
  *
  * Bootstrapped as a SEPARATE NestApplication in `main.ts` on a
  * different port (default 3001) from the public surface. Each app
@@ -69,7 +73,6 @@ export const ADMIN_IP_ALLOWLIST = Symbol('ADMIN_IP_ALLOWLIST');
  *   * `EngagementModule` — for the audit log repository.
  *   * `AuthenticationModule` — for `MfaSecretRepository` (admin MFA disable).
  */
-@Global()
 @Module({
   imports: [
     AppLoggerModule,
@@ -91,6 +94,7 @@ export const ADMIN_IP_ALLOWLIST = Symbol('ADMIN_IP_ALLOWLIST');
     AuthenticationModule,
     EngagementModule,
     ServicesModule,
+    OrgAdministrationModule,
   ],
   controllers: [
     AdminController,
@@ -122,14 +126,6 @@ export const ADMIN_IP_ALLOWLIST = Symbol('ADMIN_IP_ALLOWLIST');
     IssueAdminApiKeyUseCase,
     RevokeAdminApiKeyUseCase,
     VerifyAdminApiKeyUseCase,
-    AdminDisableUserMfaUseCase,
-    AdminSearchAuditLogUseCase,
-
-    // GraphQL resolver (V1.5) — exposed via the public app's
-    // `/graphql` endpoint with `org:admin` scope requirement. The
-    // admin REST listener (port 3001) does NOT mount `/graphql` —
-    // admin GraphQL is interactive-admin only.
-    AdminGraphqlResolver,
 
     // Global error filter — same as the public app so REST + GraphQL
     // (if added later) return stable error codes.
@@ -138,11 +134,6 @@ export const ADMIN_IP_ALLOWLIST = Symbol('ADMIN_IP_ALLOWLIST');
       useClass: DomainErrorFilter,
     },
   ],
-  exports: [
-    AdminApiKeyHasher,
-    ADMIN_API_KEY_HASHER,
-    ADMIN_API_KEY_REPOSITORY,
-    AdminGraphqlResolver,
-  ],
+  exports: [AdminApiKeyHasher, ADMIN_API_KEY_HASHER, ADMIN_API_KEY_REPOSITORY],
 })
 export class AdminModule {}

@@ -70,7 +70,7 @@ export class JwtSignerService implements OnModuleInit {
     );
     if (!key) {
       this.logger.warn(
-        'No current signing key on startup. Issue /v1/oauth/admin/keys/rotate to create one.',
+        'No current signing key on startup — no token can be issued. Run `node dist/cli/bootstrap.js` (or POST /admin/keys/rotate on the admin listener) to create one.',
       );
     } else {
       this.logger.log(`Current signing key: kid=${key.kid}`);

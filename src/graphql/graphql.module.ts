@@ -9,6 +9,8 @@ import { AppConfig } from '../config/configuration';
 import { AuthorizationModule } from '../authorization/authorization.module';
 import { GraphqlContext, populateGraphqlAuth } from './graphql-context';
 import { VerifyAccessTokenUseCase } from '../authorization/application/use-cases/verify-access-token.use-case';
+import { VerifyMfaPendingTokenUseCase } from '../authorization/application/use-cases/verify-mfa-pending-token.use-case';
+import { MFA_PENDING_TOKEN_TYPE } from '../authorization/domain/value-objects/token-types';
 import { GraphqlDomainErrorFilter } from './graphql-domain-error.filter';
 import { GraphqlThrottleGuard } from './guards/graphql-throttle.guard';
 import { createFieldCountLimitRule } from './validation/field-count-limit.rule';
@@ -46,10 +48,15 @@ import { createFieldCountLimitRule } from './validation/field-count-limit.rule';
     GraphQLModule.forRootAsync<ApolloDriverConfig>({
       driver: ApolloDriver,
       imports: [ConfigModule],
-      inject: [ConfigService, VerifyAccessTokenUseCase],
+      inject: [
+        ConfigService,
+        VerifyAccessTokenUseCase,
+        VerifyMfaPendingTokenUseCase,
+      ],
       useFactory: (
         config: ConfigService,
         verifyToken: VerifyAccessTokenUseCase,
+        verifyMfaPending: VerifyMfaPendingTokenUseCase,
       ) => {
         const introspectionEnabled =
           config.getOrThrow<AppConfig['graphql']>(
@@ -86,7 +93,22 @@ import { createFieldCountLimitRule } from './validation/field-count-limit.rule';
           }): Promise<GraphqlContext> => {
             const ctx: GraphqlContext = { req, res };
             await populateGraphqlAuth(ctx, async (token) => {
-              const claims = await verifyToken.execute(token);
+              // An MFA-pending token fails the access-token check; it is
+              // recognised separately and marked `typ: mfa_pending`, which
+              // GraphqlAuthGuard refuses unless a resolver opts in.
+              const claims = await verifyToken.execute(token).catch(() => null);
+              if (!claims) {
+                const pending = await verifyMfaPending.execute(token);
+                return {
+                  sub: pending.userId,
+                  org: null,
+                  role: null,
+                  scopes: ['mfa:verify'],
+                  jti: '',
+                  typ: MFA_PENDING_TOKEN_TYPE,
+                  sid: pending.sessionId,
+                };
+              }
               return {
                 sub: claims.subject,
                 org: claims.organizationId,

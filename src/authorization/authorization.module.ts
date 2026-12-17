@@ -14,6 +14,7 @@ import { RefreshTokenGrantUseCase } from './application/use-cases/refresh-token-
 import { RevokeTokenUseCase } from './application/use-cases/revoke-token.use-case';
 import { RotateSigningKeyUseCase } from './application/use-cases/rotate-signing-key.use-case';
 import { VerifyAccessTokenUseCase } from './application/use-cases/verify-access-token.use-case';
+import { VerifyMfaPendingTokenUseCase } from './application/use-cases/verify-mfa-pending-token.use-case';
 import { SIGNING_KEY_REPOSITORY } from './domain/ports/signing-key.repository.port';
 import { RSA_KEY_PAIR_GENERATOR } from './infrastructure/crypto/jose-rsa-key-pair-generator';
 import {
@@ -68,6 +69,7 @@ import { AuthorizationResolver } from './interfaces/graphql/authorization.resolv
     IntrospectTokenUseCase,
     RevokeTokenUseCase,
     VerifyAccessTokenUseCase,
+    VerifyMfaPendingTokenUseCase,
     GetJwksUseCase,
     RotateSigningKeyUseCase,
 
@@ -81,6 +83,7 @@ import { AuthorizationResolver } from './interfaces/graphql/authorization.resolv
   exports: [
     IssueAccessTokenUseCase,
     VerifyAccessTokenUseCase,
+    VerifyMfaPendingTokenUseCase,
     GetJwksUseCase,
     JwtSignerService,
     RotateSigningKeyUseCase,

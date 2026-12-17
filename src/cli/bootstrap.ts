@@ -10,6 +10,7 @@ import {
   type SigningKeyRepository,
 } from '../authorization/domain/ports/signing-key.repository.port';
 import { CreateOrganizationUseCase } from '../identity/application/use-cases/create-organization.use-case';
+import { AssignOrganizationOwnerUseCase } from '../identity/application/use-cases/assign-organization-owner.use-case';
 import {
   ORGANIZATION_REPOSITORY,
   type OrganizationRepository,
@@ -31,9 +32,12 @@ service can verify Cerberus tokens).
 
   --org-slug <slug>          create this organization if it does not exist
   --org-name <name>          its display name (with --org-slug)
+  --assign-owner <email>     make this existing user the OWNER of --org-slug
+                             (registering never grants ownership of an
+                             existing org; the user moves into it)
   --issue-admin-key <name>   mint an admin API key — needed to register apps in
-                             production (POST /v1/apps, Authorization: Bearer
-                             <key>) and for the admin listener
+                             production (POST /v1/apps) and for the admin
+                             listener. Send it as Authorization: Bearer <key>.
   --admin-key-ttl-days <n>   admin key lifetime in days (default 90)
 
 The admin key is printed ONCE. Store it immediately.
@@ -63,6 +67,7 @@ async function main(): Promise<void> {
     options: {
       'org-slug': { type: 'string' },
       'org-name': { type: 'string' },
+      'assign-owner': { type: 'string' },
       'issue-admin-key': { type: 'string' },
       'admin-key-ttl-days': { type: 'string' },
       help: { type: 'boolean' },
@@ -71,6 +76,9 @@ async function main(): Promise<void> {
   if (values.help) {
     console.log(USAGE);
     return;
+  }
+  if (values['assign-owner'] && !values['org-slug']) {
+    throw new Error('--assign-owner needs --org-slug');
   }
 
   // Admin context: signing key, organization, admin key.
@@ -104,6 +112,18 @@ async function main(): Promise<void> {
         });
         console.log(`organization: CREATED (${slugRaw})`);
       }
+
+      const ownerEmail = values['assign-owner'];
+      if (ownerEmail) {
+        await ctx
+          .get(AssignOrganizationOwnerUseCase, { strict: false })
+          .execute({
+            email: ownerEmail,
+            organizationSlug: slugRaw,
+            actor: 'cli:bootstrap',
+          });
+        console.log(`owner: ${ownerEmail} is now OWNER of ${slugRaw}`);
+      }
     }
 
     const adminKeyName = values['issue-admin-key'];
@@ -116,7 +136,7 @@ async function main(): Promise<void> {
           ttlSeconds: Number(values['admin-key-ttl-days'] ?? 90) * DAY,
         });
       console.log(`admin key: CREATED (id ${key.id})`);
-      console.log(`  X-Cerberus-Admin-Api-Key: ${plaintextToken}`);
+      console.log(`  Authorization: Bearer ${plaintextToken}`);
     }
   });
 }

@@ -4,7 +4,6 @@ import { Prisma } from '@prisma/client';
 import {
   CLOCK,
   Clock,
-  DomainError,
   EVENT_BUS,
   EventBus,
   ID_GENERATOR,
@@ -56,23 +55,9 @@ export interface RegisterUserInput {
   /** Optional — caller user-agent string for audit-log. */
   userAgent?: string | null;
   /**
-   * Optional. If provided, the user joins the org with this slug.
-   * If omitted, the auth service derives the org from the registered
-   * app's `defaultOrgSlug` and finally creates a personal org.
-   *
-   * 2026-10-19 audit MEDIUM (email-domain auto-join): the email-domain
-   * lookup (`OrganizationDomain`) used to happen HERE, granting org
-   * membership before email ownership was proven (`attacker@acme.com`
-   * got org-scoped tokens with no verification). The domain match now
-   * happens only AFTER `identity.email.verified`, in
-   * `EmailVerifiedDomainJoinHandler`.
-   */
-  organizationSlug?: string;
-  /**
    * Optional. If present (validated upstream by the apps auth flow),
-   * this app's `defaultOrgSlug` becomes the org-binding source —
-   * unless an explicit `organizationSlug` is also provided, in which
-   * case the explicit slug wins.
+   * the user joins this app's `defaultOrgSlug` org as a MEMBER — the
+   * app, holding a verified API key, vouches for the user.
    *
    * V1: this is just an organizational hint; the actual auth happens
    * at the controller layer. The use-case doesn't re-verify the
@@ -120,13 +105,16 @@ function isUniqueViolation(err: unknown): boolean {
  *
  * Org-resolution rules (in priority order):
  *
- *   1. If `organizationSlug` is provided → look up the org by slug.
- *      Throws if not found.
- *   2. Else, if the registering app's `defaultOrgSlug` is present,
- *      look up the org by that slug. Falls through if the slug is
- *      missing the org row.
- *   3. Else, auto-create a personal org with `slug = personal-<short-uuid>`,
- *      `name = <email-local-part>'s Workspace`.
+ *   1. If the registering app's `defaultOrgSlug` is present, join that
+ *      org as MEMBER. Falls through if the org row is missing.
+ *   2. Else, auto-create a personal org with `slug = personal-<short-uuid>`,
+ *      `name = <email-local-part>'s Workspace`; the user is its OWNER.
+ *
+ * There is no way to name an org at registration: knowing an org's
+ * slug must not be enough to get into it. Existing orgs are joined
+ * through an app bound to them, an invitation, or a verified email
+ * domain the org owns. Nobody becomes OWNER of an existing org by
+ * registering — an operator assigns owners.
  *
  * (The email-domain `OrganizationDomain` match no longer happens at
  * registration — it runs after email verification. See
@@ -174,9 +162,6 @@ export class RegisterUserUseCase {
     // Validate inputs at the use-case boundary.
     const email = Email.create(input.email);
     const password = Password.create(input.password);
-    const explicitSlug = input.organizationSlug
-      ? OrgSlug.create(input.organizationSlug)
-      : null;
     const appDefaultOrgSlug =
       typeof input.appDefaultOrgSlug === 'string'
         ? input.appDefaultOrgSlug.trim() || null
@@ -208,7 +193,6 @@ export class RegisterUserUseCase {
         const resolved = await this.resolveOrganization(
           tx,
           email,
-          explicitSlug,
           appDefaultOrgSlug,
         );
         const { organization, autoCreatedOrg } = resolved;
@@ -232,8 +216,9 @@ export class RegisterUserUseCase {
         });
         await this.credentialRepo.save(tx, credential);
 
-        // Create Membership (OWNER if first, else MEMBER).
-        const role = (await this.isFirstUserInOrg(tx, organization.id))
+        // OWNER only of the personal org created for this user; joining
+        // an existing org never grants ownership.
+        const role = autoCreatedOrg
           ? Role.create('OWNER')
           : Role.create('MEMBER');
         const membership = Membership.create({
@@ -336,23 +321,9 @@ export class RegisterUserUseCase {
   private async resolveOrganization(
     tx: Tx,
     email: Email,
-    explicitSlug: OrgSlug | null,
     appDefaultOrgSlug: string | null,
   ): Promise<{ organization: Organization; autoCreatedOrg: boolean }> {
-    // Path 1: explicit slug provided.
-    if (explicitSlug) {
-      const org = await this.organizationRepo.findBySlug(tx, explicitSlug);
-      if (!org) {
-        throw new DomainError(
-          'domain.invariant_violation',
-          'No organization with that slug exists',
-          { slug: explicitSlug.value },
-        );
-      }
-      return { organization: org, autoCreatedOrg: false };
-    }
-
-    // Path 2: app-bound org slug. The guard upstream already verified
+    // Path 1: app-bound org slug. The guard upstream already verified
     // the app's API key — by this point we trust the slug, but the
     // org still has to actually exist.
     if (appDefaultOrgSlug && appDefaultOrgSlug.length > 0) {
@@ -366,7 +337,7 @@ export class RegisterUserUseCase {
       // admin-managed), but we degrade gracefully.
     }
 
-    // Path 3: auto-create a personal org.
+    // Path 2: auto-create a personal org.
     const personalOrg = await this.createPersonalOrg(tx, email.value);
     return { organization: personalOrg, autoCreatedOrg: true };
   }
@@ -398,8 +369,4 @@ export class RegisterUserUseCase {
    * True if no user currently belongs to this org. Used to decide
    * OWNER vs MEMBER role at registration time.
    */
-  private async isFirstUserInOrg(tx: Tx, orgId: OrgId): Promise<boolean> {
-    const existing = await this.membershipRepo.findByOrganizationId(tx, orgId);
-    return existing.length === 0;
-  }
 }

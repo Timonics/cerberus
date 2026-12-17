@@ -12,6 +12,10 @@ import { AppConfig } from '../../../config/configuration';
 import { JwtSignerService } from '../../infrastructure/crypto/jwt-signer.service';
 import { PUBLIC_KEY } from './public.decorator';
 import { UserPrincipal } from '../../domain/value-objects/user-principal';
+import {
+  APP_TOKEN_TYPE,
+  USER_TOKEN_TYPE,
+} from '../../domain/value-objects/token-types';
 
 /**
  * Verify the request's Bearer JWT and attach a typed principal to
@@ -107,10 +111,19 @@ export class JwtAuthGuard implements CanActivate {
     // `typ: 'app'`, `sub = appId`) must never authenticate as a
     // user principal on REST routes — even one whose attacker-chosen
     // scope list happens to satisfy the route's `@Scopes()` check.
-    if (payload.typ === 'app') {
+    if (payload.typ === APP_TOKEN_TYPE) {
       throw new DomainError(
         'authorization.token.invalid',
         'App tokens are not accepted as user credentials',
+      );
+    }
+    // Anything else that is not a user access token (an MFA-pending
+    // token, a future token type) is refused as well. Tokens minted
+    // before `typ` existed carry none and are user tokens.
+    if (payload.typ !== undefined && payload.typ !== USER_TOKEN_TYPE) {
+      throw new DomainError(
+        'authorization.token.invalid',
+        'Token is not a user access token',
       );
     }
 

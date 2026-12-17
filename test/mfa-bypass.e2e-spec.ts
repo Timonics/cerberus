@@ -158,18 +158,23 @@ describe('C-1/C-4 — MFA bypass closure (integration)', () => {
       code: authenticator.generate(secret),
     });
 
-    // 7. The OAuth grant now mints an access token for the session.
+    // 7. The OAuth grant now mints an access token for the session —
+    //    and, like POST /v1/auth/refresh, rotates the refresh token.
     const issued = await grantUc.execute({
       refreshToken: pendingPlaintext,
       organizationSlug: null,
     });
     expect(issued.accessToken).toBeTruthy();
     expect(issued.accessToken.length).toBeGreaterThan(20);
+    expect(issued.refreshToken).toBeTruthy();
+    expect(issued.refreshToken).not.toBe(pendingPlaintext);
 
-    // 8. And the REST refresh rotates it normally.
-    const rotated = await refreshUc.execute({ refreshToken: pendingPlaintext });
+    // 8. The REST refresh continues from the rotated token.
+    const rotated = await refreshUc.execute({
+      refreshToken: issued.refreshToken,
+    });
     expect(rotated.refreshToken).toBeTruthy();
-    expect(rotated.refreshToken).not.toBe(pendingPlaintext);
+    expect(rotated.refreshToken).not.toBe(issued.refreshToken);
 
     // IssueAccessTokenUseCase sanity check — we can re-issue too.
     const ref = await issueUc.execute({ userId, organizationSlug: null });

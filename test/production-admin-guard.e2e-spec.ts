@@ -27,9 +27,13 @@ import { PublicTestModule } from './public-test.module';
 import { teardown, uniqueEmail } from './harness';
 import { createHash } from 'node:crypto';
 import { IssueAdminApiKeyUseCase } from '../src/administration/application/use-cases/issue-admin-api-key.use-case';
+import { AdminModule } from '../src/administration/administration.module';
 
 describe('ProductionAdminGuard (V1.7)', () => {
   let module: TestingModule;
+  // Admin keys are minted on the operator plane (the admin listener's
+  // own module); the public app only verifies them.
+  let adminModule: TestingModule;
   let app: INestApplication;
   let prisma: PrismaClient;
   let adminToken: string;
@@ -67,7 +71,10 @@ describe('ProductionAdminGuard (V1.7)', () => {
 
     // Issue two admin keys — one valid, one revoked. The guard
     // is meant to allow the valid one and reject the revoked.
-    const issueUc = app.get(IssueAdminApiKeyUseCase);
+    adminModule = await Test.createTestingModule({
+      imports: [AdminModule],
+    }).compile();
+    const issueUc = adminModule.get(IssueAdminApiKeyUseCase);
     const live = await issueUc.execute({
       name: `prod-guard-live-${Date.now()}`,
       createdBy: 'test-admin@cerberus.local',
@@ -92,6 +99,7 @@ describe('ProductionAdminGuard (V1.7)', () => {
     if (prisma) await prisma.$disconnect().catch(() => undefined);
     if (app) await app.close();
     if (module) await module.close();
+    if (adminModule) await adminModule.close();
     delete process.env.REQUIRE_ADMIN_FOR_REGISTRATION;
     await teardown();
   });

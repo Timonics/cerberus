@@ -29,7 +29,7 @@ import { EngagementModule } from '../src/engagement/engagement.module';
 import { AppsModule } from '../src/apps/apps.module';
 import { ServicesModule } from '../src/services/services.module';
 import { GraphqlModule } from '../src/graphql/graphql.module';
-import { AdminModule } from '../src/administration/administration.module';
+import { OrgAdministrationModule } from '../src/administration/org-administration.module';
 import { CleanupModule } from '../src/cleanup/cleanup.module';
 import { DomainErrorFilter } from '../src/shared/interfaces/domain-error.filter';
 import { GraphqlDomainErrorFilter } from '../src/graphql/graphql-domain-error.filter';
@@ -66,7 +66,7 @@ class RateLimitReset implements OnModuleInit {
     EngagementModule,
     AppsModule,
     ServicesModule,
-    AdminModule,
+    OrgAdministrationModule,
     GraphqlModule,
     CleanupModule,
   ],

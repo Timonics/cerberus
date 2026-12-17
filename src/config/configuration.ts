@@ -37,6 +37,13 @@ export interface AppConfig {
   jwt: {
     issuer: string;
     audienceDefault: string;
+    /**
+     * Audience of the MFA-pending login token. Deliberately different
+     * from `audienceDefault`, so every verifier configured for normal
+     * access tokens (Cerberus's own guards, `@timonics/auth-guard`,
+     * resource servers) rejects a pending token outright.
+     */
+    mfaAudience: string;
     /** Access-token TTL in seconds (default: 15 minutes). */
     accessTokenTtl: number;
     /** Refresh-token TTL in seconds (default: 30 days). */
@@ -63,8 +70,6 @@ export interface AppConfig {
   };
 
   admin: {
-    /** Hashed admin API key (argon2id of the secret). Empty disables the admin API. */
-    apiKeyHash: string;
     /**
      * V1.5: secret used as the HMAC key when computing the admin-key
      * lookup token. Generate via `openssl rand -hex 32`. Same secret
@@ -262,6 +267,7 @@ export const configuration = (): AppConfig => {
     jwt: {
       issuer: process.env.JWT_ISSUER ?? 'cerberus',
       audienceDefault: process.env.JWT_AUDIENCE_DEFAULT ?? 'cerberus-clients',
+      mfaAudience: process.env.JWT_MFA_AUDIENCE ?? 'cerberus-mfa',
       accessTokenTtl: Number(process.env.ACCESS_TOKEN_TTL ?? 900),
       refreshTokenTtl: Number(process.env.REFRESH_TOKEN_TTL ?? 2_592_000),
     },
@@ -285,7 +291,6 @@ export const configuration = (): AppConfig => {
     },
 
     admin: {
-      apiKeyHash: process.env.ADMIN_API_KEY_HASH ?? '',
       lookupSecret:
         process.env.ADMIN_LOOKUP_SECRET ??
         // Dev default — the SAME 32-char string the Joi schema in

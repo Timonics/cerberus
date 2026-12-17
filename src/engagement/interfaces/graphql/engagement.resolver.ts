@@ -37,7 +37,7 @@ export class EngagementResolver {
     private readonly getAuditLogUc: GetAuditLogForUserUseCase,
   ) {}
 
-  @AuthGuard()
+  @AuthGuard({ scopes: ['auth:read'] })
   @Mutation(() => Boolean, {
     description:
       'Request a fresh email-verification token. Always returns true. The plaintext token is sent via the configured mail sender — not exposed here.',
@@ -85,7 +85,7 @@ export class EngagementResolver {
     return true;
   }
 
-  @AuthGuard()
+  @AuthGuard({ scopes: ['auth:read'] })
   @Query(() => '[AuditLogEntry!]!', {
     name: 'auditLogMe',
     description:

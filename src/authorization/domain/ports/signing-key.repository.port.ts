@@ -26,13 +26,15 @@ export abstract class SigningKeyRepository {
   public abstract save(tx: Tx, key: SigningKey): Promise<SigningKey>;
 
   /**
-   * Atomically: mark `key` as not-current, then mark `newCurrent` as current.
-   * Both rows update in a single SQL UPDATE.
+   * Within `tx`: retire `retiredKeyId` (not current, `retiredAt` = the
+   * new key's creation, verifying until `retiredKeyExpiresAt`), then
+   * save `newCurrentKey` as current.
    */
   public abstract rotate(
     tx: Tx,
     retiredKeyId: string,
     newCurrentKey: SigningKey,
+    retiredKeyExpiresAt: Date,
   ): Promise<SigningKey>;
 }
 
