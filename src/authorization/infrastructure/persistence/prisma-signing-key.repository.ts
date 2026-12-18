@@ -1,130 +1,104 @@
-import { Prisma, PrismaClient } from '@prisma/client';
+import {
+  Prisma,
+  PrismaClient,
+  SigningKey as SigningKeyRow,
+} from '@prisma/client';
 import { Injectable } from '@nestjs/common';
-import { PrismaService } from '../../../prisma/prisma.service';
 import { Tx } from '../../../shared/domain/persistence/tx';
 import { SigningKey } from '../../domain/aggregates/signing-key';
-import {
-  SIGNING_KEY_REPOSITORY,
-  SigningKeyRepository,
-} from '../../domain/ports/signing-key.repository.port';
+import { SigningKeyRepository } from '../../domain/ports/signing-key.repository.port';
 
 type PrismaTx = Prisma.TransactionClient | PrismaClient;
 
 /**
- * Prisma adapter for `SigningKeyRepository`.
- *
- * Notable: `rotate` is an atomic UPDATE on two rows (retire the old,
- * promote the new). We use a transaction to ensure the database never
- * has zero current keys.
+ * Arbitrary, fixed advisory-lock id for signing-key lifecycle changes
+ * ("cerberus" in ASCII, as a bigint). Only this repository uses it.
  */
+const LIFECYCLE_LOCK_ID = 0x6365726265727573n;
+
+/** Prisma adapter for `SigningKeyRepository`. */
 @Injectable()
 export class PrismaSigningKeyRepository extends SigningKeyRepository {
-  public constructor(private readonly prisma: PrismaService) {
-    super();
+  public async lockLifecycle(tx: Tx): Promise<void> {
+    const client = tx as PrismaTx;
+    // Transaction-scoped: released automatically at commit/rollback.
+    await client.$executeRaw`SELECT pg_advisory_xact_lock(${LIFECYCLE_LOCK_ID})`;
   }
 
-  public async getCurrent(tx: Tx): Promise<SigningKey> {
-    const client = tx as PrismaTx;
-    const row = await client.signingKey.findFirst({
-      where: { isCurrent: true },
-      orderBy: { createdAt: 'desc' },
+  public async findActive(tx: Tx): Promise<SigningKey | null> {
+    const row = await (tx as PrismaTx).signingKey.findFirst({
+      where: { status: 'ACTIVE' },
     });
-    if (!row) {
-      throw new Error('No current signing key — run rotate first');
-    }
-    return this.toDomain(row);
+    return row ? toDomain(row) : null;
+  }
+
+  public async findNext(tx: Tx): Promise<SigningKey | null> {
+    const row = await (tx as PrismaTx).signingKey.findFirst({
+      where: { status: 'NEXT' },
+    });
+    return row ? toDomain(row) : null;
   }
 
   public async findByKid(tx: Tx, kid: string): Promise<SigningKey | null> {
-    const client = tx as PrismaTx;
-    const row = await client.signingKey.findUnique({ where: { kid } });
-    return row ? this.toDomain(row) : null;
+    const row = await (tx as PrismaTx).signingKey.findUnique({
+      where: { kid },
+    });
+    return row ? toDomain(row) : null;
   }
 
   public async findVerifyingAt(
     tx: Tx,
     when: Date,
   ): Promise<ReadonlyArray<SigningKey>> {
-    const client = tx as PrismaTx;
-    const rows = await client.signingKey.findMany({
-      where: {
-        OR: [{ expiresAt: null }, { expiresAt: { gt: when } }],
-      },
+    const rows = await (tx as PrismaTx).signingKey.findMany({
+      where: { OR: [{ expiresAt: null }, { expiresAt: { gt: when } }] },
       orderBy: { createdAt: 'desc' },
     });
-    return rows.map((r) => this.toDomain(r));
+    return rows.map(toDomain);
+  }
+
+  public async findAll(tx: Tx): Promise<ReadonlyArray<SigningKey>> {
+    const rows = await (tx as PrismaTx).signingKey.findMany({
+      orderBy: { createdAt: 'asc' },
+    });
+    return rows.map(toDomain);
   }
 
   public async save(tx: Tx, key: SigningKey): Promise<SigningKey> {
-    const client = tx as PrismaTx;
     const data = {
-      id: key.id,
-      kid: key.kid,
-      algorithm: key.algorithm,
-      privatePem: key.privatePem,
-      publicPem: key.publicPem,
-      createdAt: key.createdAt,
+      privatePem: key.sealedPrivateKey,
+      status: key.status,
+      activatedAt: key.activatedAt,
       retiredAt: key.retiredAt,
       expiresAt: key.expiresAt,
-      isCurrent: key.isCurrent,
     };
-    const row = await client.signingKey.upsert({
+    const row = await (tx as PrismaTx).signingKey.upsert({
       where: { kid: key.kid },
-      create: data,
-      update: {
-        retiredAt: data.retiredAt,
-        expiresAt: data.expiresAt,
-        isCurrent: data.isCurrent,
+      create: {
+        id: key.id,
+        kid: key.kid,
+        algorithm: key.algorithm,
+        publicPem: key.publicPem,
+        createdAt: key.createdAt,
+        ...data,
       },
+      update: data,
     });
-    return this.toDomain(row);
-  }
-
-  public async rotate(
-    tx: Tx,
-    retiredKeyId: string,
-    newCurrentKey: SigningKey,
-    retiredKeyExpiresAt: Date,
-  ): Promise<SigningKey> {
-    const client = tx as PrismaTx;
-    // Retire the old one in the same transaction. Its expiry is what
-    // drops it from the JWKS and from verification.
-    await client.signingKey.update({
-      where: { id: retiredKeyId },
-      data: {
-        isCurrent: false,
-        retiredAt: newCurrentKey.createdAt,
-        expiresAt: retiredKeyExpiresAt,
-      },
-    });
-    // Insert / update the new one as current.
-    return this.save(tx, newCurrentKey);
-  }
-
-  private toDomain(row: {
-    id: string;
-    kid: string;
-    algorithm: string;
-    privatePem: string;
-    publicPem: string;
-    createdAt: Date;
-    retiredAt: Date | null;
-    expiresAt: Date | null;
-    isCurrent: boolean;
-  }): SigningKey {
-    return SigningKey.fromPersistence({
-      id: row.id,
-      kid: row.kid,
-      algorithm: row.algorithm,
-      privatePem: row.privatePem,
-      publicPem: row.publicPem,
-      createdAt: row.createdAt,
-      retiredAt: row.retiredAt,
-      expiresAt: row.expiresAt,
-      isCurrent: row.isCurrent,
-    });
+    return toDomain(row);
   }
 }
 
-// Suppress unused — symbol is referenced via the class binding.
-void SIGNING_KEY_REPOSITORY;
+function toDomain(row: SigningKeyRow): SigningKey {
+  return SigningKey.fromPersistence({
+    id: row.id,
+    kid: row.kid,
+    algorithm: row.algorithm,
+    sealedPrivateKey: row.privatePem,
+    publicPem: row.publicPem,
+    createdAt: row.createdAt,
+    status: row.status,
+    activatedAt: row.activatedAt,
+    retiredAt: row.retiredAt,
+    expiresAt: row.expiresAt,
+  });
+}

@@ -16,10 +16,6 @@ import { Membership } from '../../../identity/domain/aggregates/membership';
 import { Scope, serializeScopes } from '../../domain/value-objects/scope';
 import { scopesForRole } from '../../domain/value-objects/role-scopes';
 import {
-  SIGNING_KEY_REPOSITORY,
-  SigningKeyRepository,
-} from '../../domain/ports/signing-key.repository.port';
-import {
   ORGANIZATION_REPOSITORY,
   OrganizationRepository,
 } from '../../../identity/domain/ports/organization.repository.port';
@@ -79,8 +75,6 @@ export class IssueAccessTokenUseCase {
     @Inject(TRANSACTION_RUNNER) private readonly txRunner: TransactionRunner,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(ID_GENERATOR) private readonly idGenerator: IdGenerator,
-    @Inject(SIGNING_KEY_REPOSITORY)
-    private readonly keyRepo: SigningKeyRepository,
     @Inject(MEMBERSHIP_REPOSITORY)
     private readonly membershipRepo: MembershipRepository,
     @Inject(SERVICE_ENTITLEMENT_REPOSITORY)
@@ -144,14 +138,6 @@ export class IssueAccessTokenUseCase {
       }
       const scopes = await this.scopesFor(tx, membership, input.scopes);
 
-      const key = await this.keyRepo.getCurrent(tx);
-      if (!key.canSign()) {
-        throw new DomainError(
-          'authorization.token.invalid',
-          'No active signing key available',
-        );
-      }
-
       const payload: Record<string, unknown> = {
         // V1.7 (audit H-3): mark user-bound tokens so guards and
         // VerifyAccessTokenUseCase can discriminate them from
@@ -164,10 +150,8 @@ export class IssueAccessTokenUseCase {
         jti: this.idGenerator.generate(),
       };
 
-      const token = await this.jwtSigner.sign({
+      const token = await this.jwtSigner.signWithActiveKey(tx, {
         payload,
-        privatePem: key.privatePem,
-        kid: key.kid,
         issuer,
         audience,
         ttlSeconds,

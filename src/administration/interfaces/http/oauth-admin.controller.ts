@@ -1,13 +1,24 @@
 import {
+  Body,
   Controller,
   HttpCode,
   HttpStatus,
   Post,
+  Req,
   UseGuards,
 } from '@nestjs/common';
+import { IsBoolean, IsOptional } from 'class-validator';
+import type { Request } from 'express';
 import { RotateSigningKeyUseCase } from '../../../authorization/application/use-cases/rotate-signing-key.use-case';
 import { AdminApiKeyGuard } from '../security/admin-api-key.guard';
 import { IpAllowlistGuard } from '../security/ip-allowlist.guard';
+
+/** Body of POST /admin/keys/rotate. */
+class RotateSigningKeyDto {
+  @IsOptional()
+  @IsBoolean()
+  public compromised?: boolean;
+}
 
 /**
  * Operator endpoint to rotate the JWT signing key.
@@ -18,8 +29,11 @@ import { IpAllowlistGuard } from '../security/ip-allowlist.guard';
  * access could rotate the key. That was a critical vulnerability
  * (see audit C1).
  *
- * Idempotent — calling twice within a minute returns the existing
- * current key. The use-case logs the rotation event.
+ * Body `{ "compromised": true }` is the emergency rotation: the old key
+ * (and any pre-published one) expires at once, so every token it signed
+ * stops verifying. Without it, the old key is retired with the usual
+ * grace. Scheduled rotation needs no call at all. Audited as
+ * `authorization.signing_key.rotated`.
  */
 @Controller('admin/keys')
 @UseGuards(IpAllowlistGuard, AdminApiKeyGuard)
@@ -30,11 +44,17 @@ export class OAuthAdminController {
 
   @Post('rotate')
   @HttpCode(HttpStatus.OK)
-  public async rotate() {
-    const result = await this.rotateSigningKeyUc.execute();
-    return {
-      kid: result.newKey.kid,
-      retiredKeyId: result.retiredKeyId,
-    };
+  public async rotate(
+    @Body() body: RotateSigningKeyDto = {},
+    @Req() req: Request,
+  ) {
+    const adminKeyId =
+      (req as Request & { adminKey?: { adminKeyId: string } }).adminKey
+        ?.adminKeyId ?? 'unknown';
+    const result = await this.rotateSigningKeyUc.execute({
+      compromised: body.compromised === true,
+      actor: `admin-key:${adminKeyId}`,
+    });
+    return { kid: result.kid, retiredKid: result.retiredKid };
   }
 }

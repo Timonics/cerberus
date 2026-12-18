@@ -22,10 +22,6 @@ import { PublicTestModule } from './public-test.module';
 import { GraphqlDomainErrorFilter } from '../src/graphql/graphql-domain-error.filter';
 import { teardown, uniqueEmail } from './harness';
 import { JwtSignerService } from '../src/authorization/infrastructure/crypto/jwt-signer.service';
-import {
-  SIGNING_KEY_REPOSITORY,
-  SigningKeyRepository,
-} from '../src/authorization/domain/ports/signing-key.repository.port';
 import { TRANSACTION_RUNNER, TransactionRunner } from '../src/shared/domain';
 import { RotateSigningKeyUseCase } from '../src/authorization/application/use-cases/rotate-signing-key.use-case';
 import {
@@ -112,23 +108,21 @@ describe('Phase 1 hardening (integration)', () => {
     // auth:read — so the only thing that can stop it is the scope check.
     const config = app.get(ConfigService);
     const txRunner = app.get<TransactionRunner>(TRANSACTION_RUNNER);
-    const keyRepo = app.get<SigningKeyRepository>(SIGNING_KEY_REPOSITORY);
-    const key = await txRunner.run((tx) => keyRepo.getCurrent(tx));
-    const readOnlyToken = await app.get(JwtSignerService).sign({
-      payload: {
-        typ: 'user',
-        sub: userId,
-        org: null,
-        role: 'MEMBER',
-        scope: 'auth:read',
-        jti: `p1-${Date.now()}`,
-      },
-      privatePem: key.privatePem,
-      kid: key.kid,
-      issuer: config.getOrThrow<string>('jwt.issuer'),
-      audience: config.getOrThrow<string>('jwt.audienceDefault'),
-      ttlSeconds: 300,
-    });
+    const readOnlyToken = await txRunner.run((tx) =>
+      app.get(JwtSignerService).signWithActiveKey(tx, {
+        payload: {
+          typ: 'user',
+          sub: userId,
+          org: null,
+          role: 'MEMBER',
+          scope: 'auth:read',
+          jti: `p1-${Date.now()}`,
+        },
+        issuer: config.getOrThrow<string>('jwt.issuer'),
+        audience: config.getOrThrow<string>('jwt.audienceDefault'),
+        ttlSeconds: 300,
+      }),
+    );
 
     const me = await gql('{ me { id } }', readOnlyToken);
     expect(me.body.errors).toBeUndefined();
@@ -188,15 +182,15 @@ describe('Phase 1 hardening (integration)', () => {
 
   it('rotation gives the retired key a bounded expiry', async () => {
     const before = Date.now();
-    const result = await app.get(RotateSigningKeyUseCase).execute();
-    // A concurrent rotation by another suite can win; then there is no
-    // retired key of ours to inspect.
-    if (!result.retiredKeyId) return;
+    const result = await app
+      .get(RotateSigningKeyUseCase)
+      .execute({ actor: 'test' });
+    expect(result.retiredKid).not.toBeNull();
 
     const retired = await prisma.signingKey.findUniqueOrThrow({
-      where: { id: result.retiredKeyId },
+      where: { kid: result.retiredKid! },
     });
-    expect(retired.isCurrent).toBe(false);
+    expect(retired.status).toBe('RETIRED');
     expect(retired.expiresAt).not.toBeNull();
     // Longest token TTL (access 900 s / MFA-pending 600 s by default)
     // plus 300 s of clock skew — never "forever".
@@ -221,7 +215,7 @@ describe('Phase 1 hardening (integration)', () => {
           algorithm: 'RS256',
           privatePem: pair.privatePem,
           publicPem: pair.publicPem,
-          isCurrent: false,
+          status: 'RETIRED',
           retiredAt: new Date(Date.now() - 60 * 60 * 1000),
           expiresAt,
         },

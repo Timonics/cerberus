@@ -1,3 +1,5 @@
+import { DEV_SIGNING_KEY_ENCRYPTION_KEY } from './signing-key-encryption';
+
 /**
  * Typed application configuration.
  *
@@ -56,6 +58,31 @@ export interface AppConfig {
    * `mfaToken` (JWT, scope `mfa:verify`) instead of a refresh token.
    * This is the TTL of that pending token in seconds.
    */
+  /** JWT signing-key lifecycle (see SigningKeyLifecycleService). */
+  signingKeys: {
+    /**
+     * Key-encryption key for private signing keys at rest: base64 of 32
+     * random bytes (`openssl rand -base64 32`).
+     */
+    encryptionKey: string;
+    /**
+     * The previous encryption key, set only while changing
+     * `encryptionKey`: keys sealed under it still open, and are re-sealed
+     * under the new one at boot.
+     */
+    previousEncryptionKey: string | null;
+    /** Rotate the signing key every N days; 0 turns scheduled rotation off. */
+    rotationIntervalDays: number;
+    /**
+     * How long a new key sits in the JWKS before it signs anything, so
+     * verifiers with a cached JWKS already know it. Never less than
+     * `jwksMaxAgeSeconds`.
+     */
+    prepublishSeconds: number;
+    /** `Cache-Control: max-age` of the JWKS response. */
+    jwksMaxAgeSeconds: number;
+  };
+
   mfa: {
     /** MFA-pending token TTL in seconds (default: 600 = 10 minutes). */
     pendingTokenTtlSeconds: number;
@@ -187,7 +214,7 @@ export interface AppConfig {
     appKeyTtlDays: number;
     /** Admin API keys: delete when `revokedAt < now() - ttl`. */
     adminKeyTtlDays: number;
-    /** Signing keys: delete when `isCurrent=false AND expiresAt < now() - ttl`. */
+    /** Signing keys: delete when `status=RETIRED AND expiresAt < now() - ttl`. */
     signingKeyTtlDays: number;
     /** Recovery codes: delete when `usedAt < now() - ttl`. */
     recoveryCodeTtlDays: number;
@@ -270,6 +297,19 @@ export const configuration = (): AppConfig => {
       mfaAudience: process.env.JWT_MFA_AUDIENCE ?? 'cerberus-mfa',
       accessTokenTtl: Number(process.env.ACCESS_TOKEN_TTL ?? 900),
       refreshTokenTtl: Number(process.env.REFRESH_TOKEN_TTL ?? 2_592_000),
+    },
+
+    signingKeys: {
+      encryptionKey:
+        process.env.SIGNING_KEY_ENCRYPTION_KEY ??
+        DEV_SIGNING_KEY_ENCRYPTION_KEY,
+      previousEncryptionKey:
+        process.env.SIGNING_KEY_ENCRYPTION_KEY_PREVIOUS || null,
+      rotationIntervalDays: Number(process.env.SIGNING_KEY_ROTATION_DAYS ?? 30),
+      prepublishSeconds: Number(
+        process.env.SIGNING_KEY_PREPUBLISH_SECONDS ?? 3600,
+      ),
+      jwksMaxAgeSeconds: Number(process.env.JWKS_MAX_AGE_SECONDS ?? 300),
     },
 
     mfa: {

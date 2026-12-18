@@ -15,6 +15,9 @@ import { RevokeTokenUseCase } from './application/use-cases/revoke-token.use-cas
 import { RotateSigningKeyUseCase } from './application/use-cases/rotate-signing-key.use-case';
 import { VerifyAccessTokenUseCase } from './application/use-cases/verify-access-token.use-case';
 import { VerifyMfaPendingTokenUseCase } from './application/use-cases/verify-mfa-pending-token.use-case';
+import { SigningKeyLifecycleService } from './application/services/signing-key-lifecycle.service';
+import { PRIVATE_KEY_CIPHER } from './domain/ports/private-key-cipher.port';
+import { AesGcmPrivateKeyCipher } from './infrastructure/crypto/aes-gcm-private-key-cipher';
 import { SIGNING_KEY_REPOSITORY } from './domain/ports/signing-key.repository.port';
 import { RSA_KEY_PAIR_GENERATOR } from './infrastructure/crypto/jose-rsa-key-pair-generator';
 import {
@@ -53,6 +56,11 @@ import { AuthorizationResolver } from './interfaces/graphql/authorization.resolv
     PrismaSigningKeyRepository,
     JoseRsaKeyPairGenerator,
     JwtSignerService,
+    SigningKeyLifecycleService,
+    {
+      provide: PRIVATE_KEY_CIPHER,
+      useClass: AesGcmPrivateKeyCipher,
+    },
     {
       provide: SIGNING_KEY_REPOSITORY,
       useClass: PrismaSigningKeyRepository,
@@ -86,6 +94,7 @@ import { AuthorizationResolver } from './interfaces/graphql/authorization.resolv
     VerifyMfaPendingTokenUseCase,
     GetJwksUseCase,
     JwtSignerService,
+    SigningKeyLifecycleService,
     RotateSigningKeyUseCase,
     SIGNING_KEY_REPOSITORY,
     JwtAuthGuard,

@@ -17,6 +17,7 @@ import { ServicesModule } from './services/services.module';
 import { GraphqlModule } from './graphql/graphql.module';
 import { OrgAdministrationModule } from './administration/org-administration.module';
 import { CleanupModule } from './cleanup/cleanup.module';
+import { SigningKeySchedulerModule } from './authorization/signing-key-scheduler.module';
 import { DomainErrorFilter } from './shared/interfaces/domain-error.filter';
 
 /**
@@ -59,6 +60,8 @@ import { DomainErrorFilter } from './shared/interfaces/domain-error.filter';
     ServicesModule,
     GraphqlModule,
     CleanupModule,
+    // Boot-time signing-key setup + scheduled rotation (public app only).
+    SigningKeySchedulerModule,
     HealthModule,
   ],
   providers: [

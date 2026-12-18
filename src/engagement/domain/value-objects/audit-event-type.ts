@@ -54,6 +54,9 @@ export const AUDIT_EVENT_TYPES = [
   // Authorization
   'authorization.token.minted',
   'authorization.token.revoked',
+  // An operator rotated the signing key (payload.compromised = emergency
+  // rotation that expired the old key at once).
+  'authorization.signing_key.rotated',
   // 2026-10-19 audit fixes (B1): refresh-token reuse detection now emits
   // an audit trail, MFA-pending login issuances are throttled per email,
   // and refresh attempts against an MFA-unverified session are recorded.

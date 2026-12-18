@@ -39,7 +39,7 @@ export default async function globalSetup(): Promise<void> {
   });
   try {
     const current = await prisma.signingKey.findFirst({
-      where: { isCurrent: true },
+      where: { status: 'ACTIVE' },
     });
     if (current) {
       return;
@@ -58,7 +58,16 @@ export default async function globalSetup(): Promise<void> {
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
     await prisma.signingKey.create({
-      data: { kid, algorithm: 'RS256', privatePem, publicPem, isCurrent: true },
+      // Plaintext PEM is the legacy format the cipher still opens; the
+      // app re-seals it at boot (SigningKeyScheduler), tests don't need to.
+      data: {
+        kid,
+        algorithm: 'RS256',
+        privatePem,
+        publicPem,
+        status: 'ACTIVE',
+        activatedAt: new Date(),
+      },
     });
     console.log(`[e2e setup] seeded signing key ${kid}`);
   } finally {

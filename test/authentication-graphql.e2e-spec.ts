@@ -25,7 +25,7 @@ import request from 'supertest';
 import { authenticator } from 'otplib';
 import { PublicTestModule } from './public-test.module';
 import { GraphqlDomainErrorFilter } from '../src/graphql/graphql-domain-error.filter';
-import { RotateSigningKeyUseCase } from '../src/authorization/application/use-cases/rotate-signing-key.use-case';
+import { SigningKeyLifecycleService } from '../src/authorization/application/services/signing-key-lifecycle.service';
 import { teardown, uniqueEmail } from './harness';
 
 interface LoginPayload {
@@ -126,11 +126,9 @@ describe('Authentication GraphQL resolver (login / refresh / logout)', () => {
     app.useGlobalFilters(new GraphqlDomainErrorFilter());
     await app.init();
 
-    // Fresh databases have no signing key (the operator normally
-    // creates one via POST /v1/oauth/admin/keys/rotate). Token
-    // issuance needs one, so bootstrap it here — the use-case is
-    // idempotent within its 1-minute dedup window.
-    await module.get(RotateSigningKeyUseCase).execute();
+    // Token issuance needs an active signing key; the app creates one at
+    // boot (SigningKeyScheduler), which this test module doesn't load.
+    await module.get(SigningKeyLifecycleService).ensureActiveKey();
   });
 
   afterAll(async () => {

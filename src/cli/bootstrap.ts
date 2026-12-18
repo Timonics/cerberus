@@ -5,10 +5,7 @@ import { parseArgs } from 'node:util';
 import { AdminModule } from '../administration/administration.module';
 import { IssueAdminApiKeyUseCase } from '../administration/application/use-cases/issue-admin-api-key.use-case';
 import { RotateSigningKeyUseCase } from '../authorization/application/use-cases/rotate-signing-key.use-case';
-import {
-  SIGNING_KEY_REPOSITORY,
-  type SigningKeyRepository,
-} from '../authorization/domain/ports/signing-key.repository.port';
+import { SigningKeyLifecycleService } from '../authorization/application/services/signing-key-lifecycle.service';
 import { CreateOrganizationUseCase } from '../identity/application/use-cases/create-organization.use-case';
 import { AssignOrganizationOwnerUseCase } from '../identity/application/use-cases/assign-organization-owner.use-case';
 import {
@@ -30,6 +27,11 @@ the admin API, which itself needs one).
 Always: makes sure a current signing key exists (an empty JWKS means no
 service can verify Cerberus tokens).
 
+  --rotate-signing-key       rotate now (the old key keeps verifying for the
+                             longest token lifetime). Scheduled rotation
+                             happens on its own (SIGNING_KEY_ROTATION_DAYS).
+  --compromised              with --rotate-signing-key: the old keys expire
+                             NOW — every token they signed stops verifying
   --org-slug <slug>          create this organization if it does not exist
   --org-name <name>          its display name (with --org-slug)
   --assign-owner <email>     make this existing user the OWNER of --org-slug
@@ -68,6 +70,8 @@ async function main(): Promise<void> {
       'org-slug': { type: 'string' },
       'org-name': { type: 'string' },
       'assign-owner': { type: 'string' },
+      'rotate-signing-key': { type: 'boolean' },
+      compromised: { type: 'boolean' },
       'issue-admin-key': { type: 'string' },
       'admin-key-ttl-days': { type: 'string' },
       help: { type: 'boolean' },
@@ -80,19 +84,36 @@ async function main(): Promise<void> {
   if (values['assign-owner'] && !values['org-slug']) {
     throw new Error('--assign-owner needs --org-slug');
   }
+  if (values.compromised && !values['rotate-signing-key']) {
+    throw new Error('--compromised needs --rotate-signing-key');
+  }
 
   // Admin context: signing key, organization, admin key.
   await withContext(AdminModule, async (ctx) => {
     const tx = ctx.get<TransactionRunner>(TRANSACTION_RUNNER);
-    const keys = ctx.get<SigningKeyRepository>(SIGNING_KEY_REPOSITORY);
-    const current = await tx.run((t) => keys.getCurrent(t).catch(() => null));
-    if (current) {
-      console.log(`signing key: present (kid ${current.kid})`);
-    } else {
-      const { newKey } = await ctx
+    const lifecycle = ctx.get(SigningKeyLifecycleService, { strict: false });
+    // A compromised rotation discards every stored key, so it must not
+    // need to read them first — it is also the way out when the
+    // encryption key is lost and the keys can't be opened.
+    if (!values.compromised) {
+      const resealed = await lifecycle.resealPrivateKeys();
+      if (resealed > 0) {
+        console.log(`signing keys: sealed ${resealed} private key(s)`);
+      }
+    }
+    if (values['rotate-signing-key']) {
+      const compromised = values.compromised === true;
+      const rotated = await ctx
         .get(RotateSigningKeyUseCase, { strict: false })
-        .execute();
-      console.log(`signing key: CREATED (kid ${newKey.kid})`);
+        .execute({ compromised, actor: 'cli:bootstrap' });
+      console.log(
+        `signing key: ROTATED${compromised ? ' (compromised — old keys expired now)' : ''} (kid ${rotated.kid}${rotated.retiredKid ? `, replaced ${rotated.retiredKid}` : ''})`,
+      );
+    } else {
+      const { kid, created } = await lifecycle.ensureActiveKey();
+      console.log(
+        `signing key: ${created ? 'CREATED' : 'present'} (kid ${kid})`,
+      );
     }
 
     const slugRaw = values['org-slug'];

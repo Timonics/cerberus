@@ -71,6 +71,7 @@ rejected at boot when `NODE_ENV=production`.**
 | `ADMIN_LOOKUP_SECRET` | HMAC key for admin-key lookup tokens (32+ chars). Changing it invalidates every admin key |
 | `MFA_SECRET_KEY`      | AES-256-GCM key for TOTP secrets at rest (32+ chars)           |
 | `JWT_ISSUER` / `JWT_AUDIENCE_DEFAULT` | Issuer/audience claims of access tokens     |
+| `SIGNING_KEY_ENCRYPTION_KEY` | Base64 of 32 bytes (`openssl rand -base64 32`): encrypts signing private keys at rest. **Store it safely.** With a wrong or lost key the service refuses to boot (it can't read its signing keys); recover with `node dist/cli/bootstrap.js --rotate-signing-key --compromised`, which replaces every key (all users log in again) |
 | `JWT_MFA_AUDIENCE`    | Audience of MFA-pending tokens (default `cerberus-mfa`; must differ from `JWT_AUDIENCE_DEFAULT`) |
 | `EMAIL_TRANSPORT`     | `smtp` (set `SMTP_*`) or `sendgrid` (set `SENDGRID_API_KEY`)   |
 

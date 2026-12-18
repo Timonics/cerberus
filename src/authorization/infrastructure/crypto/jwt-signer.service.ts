@@ -1,15 +1,15 @@
 import {
   SignJWT,
   importPKCS8,
+  importSPKI,
   jwtVerify,
   decodeProtectedHeader,
-  createRemoteJWKSet,
   JWTPayload,
+  KeyLike,
 } from 'jose';
-import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import {
-  EVENT_BUS,
-  EventBus,
+  DomainError,
   TRANSACTION_RUNNER,
   TransactionRunner,
   Tx,
@@ -19,79 +19,69 @@ import {
   SIGNING_KEY_REPOSITORY,
   SigningKeyRepository,
 } from '../../domain/ports/signing-key.repository.port';
+import {
+  PRIVATE_KEY_CIPHER,
+  PrivateKeyCipher,
+} from '../../domain/ports/private-key-cipher.port';
 
 /**
- * JWT signing & verification.
+ * How long a verification key stays cached before its row is re-read.
+ * Bounds how long another process keeps accepting a key after an
+ * emergency rotation expired it.
+ */
+const VERIFY_CACHE_TTL_MS = 60_000;
+
+/**
+ * JWT signing and verification (RS256 only).
  *
- * Two-phase construction:
- *   * At construction (DI): we hold the repository + bus + txRunner.
- *   * At module init: we call `bootstrap()` once, which loads the current
- *     signing key from the DB, imports its private key, and creates a
- *     `SignJWT` factory.
+ *   * Signing always uses the ACTIVE key, read in the caller's
+ *     transaction. Its private key is opened (decrypted) once per kid and
+ *     the imported key cached in memory.
+ *   * Verification picks the key by the token's `kid`, using the PUBLIC
+ *     key, and refuses keys past `expiresAt`. Entries are re-read from the
+ *     database every minute so an expiry set by another process applies.
  *
- * `sign()` issues access tokens. `verifyAccessToken()` decodes a
- * presented JWT against the current signing key (or, if the `kid` is
- * known and the key is still verifying, against that key).
- *
- * The signing key is held as a `CryptoKey` (webcrypto) which `jose`
- * caches internally — issuing many tokens is fast.
+ * Key lifecycle (creation, rotation) lives in `SigningKeyLifecycleService`.
  */
 @Injectable()
-export class JwtSignerService implements OnModuleInit {
-  private readonly logger = new Logger(JwtSignerService.name);
-
-  /**
-   * Cached verification keys. Keyed by `kid`. Populated lazily on the
-   * first `verifyAccessToken` call with a `kid` we haven't seen.
-   *
-   * Audit 2026-10-19: the cache stores the key's `expiresAt` alongside
-   * the `CryptoKey` and re-checks it on every hit. Previously a cached
-   * key was used forever — tokens kept verifying against an
-   * expired-but-cached signing key until the process restarted or a
-   * rotation happened to clear the cache.
-   */
-  private verifyingKeys: Map<
+export class JwtSignerService {
+  private readonly signingKeys = new Map<string, KeyLike>();
+  private readonly verifyingKeys = new Map<
     string,
-    { key: CryptoKey; expiresAt: Date | null }
-  > = new Map();
+    { key: KeyLike; expiresAt: Date | null; loadedAt: number }
+  >();
 
   public constructor(
     @Inject(TRANSACTION_RUNNER) private readonly txRunner: TransactionRunner,
     @Inject(SIGNING_KEY_REPOSITORY)
     private readonly keyRepo: SigningKeyRepository,
-    @Inject(EVENT_BUS) private readonly bus: EventBus,
+    @Inject(PRIVATE_KEY_CIPHER) private readonly cipher: PrivateKeyCipher,
   ) {}
 
-  public async onModuleInit(): Promise<void> {
-    // Verify the schema has at least one signing key. If not, we don't
-    // auto-create one here — the operator runs the bootstrap script.
-    const key = await this.txRunner.run<SigningKey | null>((tx: Tx) =>
-      this.keyRepo.getCurrent(tx).catch(() => null),
-    );
-    if (!key) {
-      this.logger.warn(
-        'No current signing key on startup — no token can be issued. Run `node dist/cli/bootstrap.js` (or POST /admin/keys/rotate on the admin listener) to create one.',
-      );
-    } else {
-      this.logger.log(`Current signing key: kid=${key.kid}`);
-    }
-  }
-
   /**
-   * Sign a JWT. The `payload` is augmented with `iss`, `iat`, `exp`, and
-   * `kid` automatically. Returns the compact JWS string.
+   * Sign `payload` with the active key. `iss`, `aud`, `iat`, `exp` and the
+   * `kid` header are added. Throws `authorization.token.invalid` when no
+   * key is active.
    */
-  public async sign(params: {
-    payload: Record<string, unknown>;
-    privatePem: string;
-    kid: string;
-    issuer: string;
-    audience: string;
-    ttlSeconds: number;
-  }): Promise<string> {
-    const key = await importPKCS8(params.privatePem, 'RS256');
-    return await new SignJWT(params.payload)
-      .setProtectedHeader({ alg: 'RS256', kid: params.kid, typ: 'JWT' })
+  public async signWithActiveKey(
+    tx: Tx,
+    params: {
+      payload: Record<string, unknown>;
+      issuer: string;
+      audience: string;
+      ttlSeconds: number;
+    },
+  ): Promise<string> {
+    const active = await this.keyRepo.findActive(tx);
+    if (!active || !active.canSign()) {
+      throw new DomainError(
+        'authorization.token.invalid',
+        'No active signing key available',
+      );
+    }
+    const key = await this.privateKeyFor(active);
+    return new SignJWT(params.payload)
+      .setProtectedHeader({ alg: 'RS256', kid: active.kid, typ: 'JWT' })
       .setIssuer(params.issuer)
       .setAudience(params.audience)
       .setIssuedAt()
@@ -100,51 +90,28 @@ export class JwtSignerService implements OnModuleInit {
   }
 
   /**
-   * Verify a JWT. The `kid` from the token's header is used to select the
-   * correct verification key. Returns the decoded payload + protected
-   * header on success; throws on any failure (signature, expiry,
-   * audience, issuer).
+   * Verify a JWT: signature (by the header's `kid`), RS256, issuer,
+   * audience and expiry. Throws on any failure.
    */
   public async verifyAccessToken(params: {
     token: string;
     issuer: string;
     audience: string;
   }): Promise<JWTPayload> {
-    // We don't know which key signed the token until we inspect the header.
-    // jose's `jwtVerify` accepts either a single key or a JWKS, but for our
-    // simple in-memory model we use `decodeJwt` to read the header first,
-    // look up the right key, then verify with that key.
-    const header = decodeProtectedHeader(params.token);
-    const kid = header.kid;
+    const kid = decodeProtectedHeader(params.token).kid;
     if (typeof kid !== 'string') {
       throw new Error('Token header missing kid');
     }
-    const now = new Date();
+    const now = Date.now();
     let cached = this.verifyingKeys.get(kid);
-    if (
-      cached &&
-      cached.expiresAt !== null &&
-      cached.expiresAt.getTime() <= now.getTime()
-    ) {
-      // Expired keys are rejected, never used for verification —
-      // drop the stale cache entry and fail closed.
-      this.verifyingKeys.delete(kid);
-      throw new Error(`Signing key kid=${kid} has expired`);
-    }
-    if (!cached) {
-      cached = await this.loadKey(kid);
+    if (!cached || now - cached.loadedAt > VERIFY_CACHE_TTL_MS) {
+      cached = await this.loadVerifyingKey(kid);
       this.verifyingKeys.set(kid, cached);
     }
-    // V1.7 audit fix #14: explicitly pin the algorithm to RS256.
-    // jose v5's `jwtVerify` accepts the algorithm from the token's
-    // `alg` header by default — which works in V1 because every
-    // signing key is RSA. But if a future PR ever changes the key
-    // generator to support multiple algorithms (HS256, ES256),
-    // this surface is a downgrade-attack vector: an attacker who
-    // can mint any token can claim `alg: HS256` with the public
-    // key as the HMAC secret. Locking to RS256 here makes that
-    // attack impossible regardless of what the key generator
-    // does in the future.
+    if (cached.expiresAt !== null && cached.expiresAt.getTime() <= now) {
+      throw new Error(`Signing key kid=${kid} has expired`);
+    }
+    // Pin the algorithm: never let the token's `alg` header choose it.
     const { payload } = await jwtVerify(params.token, cached.key, {
       issuer: params.issuer,
       audience: params.audience,
@@ -153,40 +120,34 @@ export class JwtSignerService implements OnModuleInit {
     return payload;
   }
 
-  /**
-   * Load a key from the repo and import it as a `CryptoKey`, along with
-   * its `expiresAt` so cache hits can re-check expiry. Throws if the
-   * kid is unknown OR the key is past its `expiresAt`.
-   */
-  private async loadKey(kid: string): Promise<{
-    key: CryptoKey;
-    /** Null = the key never expires. */
-    expiresAt: Date | null;
-  }> {
-    const key = await this.txRunner.run<SigningKey | null>(async (tx: Tx) =>
+  /** Drop cached keys (after a rotation in this process). */
+  public invalidateCache(): void {
+    this.verifyingKeys.clear();
+  }
+
+  private async privateKeyFor(key: SigningKey): Promise<KeyLike> {
+    let cryptoKey = this.signingKeys.get(key.kid);
+    if (!cryptoKey) {
+      const pem = this.cipher.open(key.sealedPrivateKey, key.kid);
+      cryptoKey = await importPKCS8(pem, 'RS256');
+      this.signingKeys.set(key.kid, cryptoKey);
+    }
+    return cryptoKey;
+  }
+
+  private async loadVerifyingKey(
+    kid: string,
+  ): Promise<{ key: KeyLike; expiresAt: Date | null; loadedAt: number }> {
+    const key = await this.txRunner.run<SigningKey | null>((tx: Tx) =>
       this.keyRepo.findByKid(tx, kid),
     );
     if (!key) {
       throw new Error(`Unknown signing key kid=${kid}`);
     }
-    if (!key.canVerifyAt(new Date())) {
-      throw new Error(`Signing key kid=${kid} has expired`);
-    }
-    const { importPKCS8 } = await import('jose');
-    const cryptoKey: CryptoKey = await importPKCS8(key.privatePem, 'RS256');
-    return { key: cryptoKey, expiresAt: key.expiresAt };
-  }
-
-  /**
-   * Refresh the cached verification key set. Called when the rotation
-   * use-case fires (a new key becomes current, the old one retires).
-   */
-  public invalidateCache(): void {
-    this.verifyingKeys.clear();
+    return {
+      key: await importSPKI(key.publicPem, 'RS256'),
+      expiresAt: key.expiresAt,
+      loadedAt: Date.now(),
+    };
   }
 }
-
-// Suppress unused-import warnings — `createRemoteJWKSet` is here for
-// the future V2 case where we publish JWKS at a public URL and want
-// the verifier to fetch it dynamically.
-void createRemoteJWKSet;

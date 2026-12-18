@@ -16,6 +16,8 @@ import { Throttle, ThrottleGuard } from '../../../common/throttle.guard';
 import { Scopes } from '../security/scopes.decorator';
 import { ScopesGuard } from '../security/scopes.guard';
 import { Response } from 'express';
+import { ConfigService } from '@nestjs/config';
+import { AppConfig } from '../../../config/configuration';
 import { GetJwksUseCase } from '../../application/use-cases/get-jwks.use-case';
 import { IntrospectTokenUseCase } from '../../application/use-cases/introspect-token.use-case';
 import { IssueAccessTokenUseCase } from '../../application/use-cases/issue-access-token.use-case';
@@ -284,11 +286,25 @@ export class OAuthController {
  */
 @Controller('.well-known')
 export class JwksController {
-  public constructor(private readonly getJwksUc: GetJwksUseCase) {}
+  public constructor(
+    private readonly getJwksUc: GetJwksUseCase,
+    private readonly config: ConfigService,
+  ) {}
 
+  /**
+   * Cacheable for JWKS_MAX_AGE_SECONDS. New keys are published at least
+   * that long before they sign anything (see SigningKeyLifecycleService),
+   * so a verifier honouring this header never meets an unknown kid on a
+   * scheduled rotation.
+   */
   @Public()
   @Get('jwks.json')
-  public async jwks() {
+  public async jwks(@Res({ passthrough: true }) res: Response) {
+    const maxAge =
+      this.config.getOrThrow<AppConfig['signingKeys']>(
+        'signingKeys',
+      ).jwksMaxAgeSeconds;
+    res.setHeader('Cache-Control', `public, max-age=${maxAge}`);
     return this.getJwksUc.execute(new Date());
   }
 }

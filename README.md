@@ -204,6 +204,11 @@ All config is loaded from environment variables. The full set lives in
 | `GRAPHQL_INTROSPECTION` | on outside production, off in production | Enables the SDL introspection query. Decided by the env validator; these vars override. |
 | `GRAPHQL_PLAYGROUND` | on outside production, off in production | Enables the Apollo Sandbox / GraphQL tooling UI. |
 | `EMAIL_TRANSPORT` | `log` | `log` \| `smtp` \| `sendgrid`. `log` writes to stdout; `smtp` needs the SMTP_* block; `sendgrid` needs `SENDGRID_API_KEY`. |
+| `SIGNING_KEY_ENCRYPTION_KEY` | dev default | Base64 of 32 bytes (`openssl rand -base64 32`). Encrypts JWT signing private keys at rest (AES-256-GCM). **Required in production.** To change it, move the old value to `SIGNING_KEY_ENCRYPTION_KEY_PREVIOUS`, set the new one and restart (keys are re-sealed at boot), then remove the previous value. |
+| `SIGNING_KEY_ENCRYPTION_KEY_PREVIOUS` | empty | Only while changing the encryption key (see above). |
+| `SIGNING_KEY_ROTATION_DAYS` | `30` | Scheduled signing-key rotation interval; `0` turns it off. |
+| `SIGNING_KEY_PREPUBLISH_SECONDS` | `3600` | How long a new key is published in the JWKS before it signs (never less than `JWKS_MAX_AGE_SECONDS`). |
+| `JWKS_MAX_AGE_SECONDS` | `300` | `Cache-Control: max-age` of `/.well-known/jwks.json`. |
 | `JWT_MFA_AUDIENCE` | `cerberus-mfa` | Audience of MFA-pending login tokens. Must differ from `JWT_AUDIENCE_DEFAULT`, so pending tokens fail verification everywhere an access token is expected. |
 | `ADMIN_IP_ALLOWLIST` | `127.0.0.1/32,::1/128` | CIDR list for the admin listener. |
 | `EMAIL_PUBLIC_URL` | `http://localhost:3000` | Used to build email-verification + password-reset links. |
@@ -280,9 +285,9 @@ curl -sf http://localhost:3000/health
 
 ### 1b. First-run bootstrap (production)
 
-A fresh deployment has no signing key (`/.well-known/jwks.json` returns
-`{"keys":[]}` and no token can be issued or verified) and no admin API key
-(and the admin API that mints admin keys needs one). Run the bootstrap
+The service creates its first signing key at boot, and rotates it on its own
+(see **Signing keys** below). What a fresh deployment lacks is an admin API
+key — and the admin API that mints admin keys needs one. Run the bootstrap
 once, where the service's own environment is available — e.g. inside the
 deployed container (`railway ssh`, then `npm run bootstrap -- …`) or with
 `railway run npm run bootstrap -- …` if the database is reachable from your
@@ -298,6 +303,24 @@ npm run bootstrap -- --org-slug acme-org --org-name "Acme Corp" --issue-admin-ke
 
 The signing key and organization steps are idempotent; every
 `--issue-admin-key` run mints another key.
+
+### Signing keys
+
+Tokens are signed with RS256 keys that Cerberus manages itself:
+
+- **At rest** the private keys are encrypted (AES-256-GCM under
+  `SIGNING_KEY_ENCRYPTION_KEY`, bound to each key's `kid`). Keys stored in
+  clear by older versions are sealed at boot.
+- **Scheduled rotation** every `SIGNING_KEY_ROTATION_DAYS`. The next key is
+  published in the JWKS `SIGNING_KEY_PREPUBLISH_SECONDS` before it signs, so
+  verifiers with a cached JWKS (`Cache-Control: max-age=JWKS_MAX_AGE_SECONDS`)
+  already know it. The old key keeps verifying for the longest token
+  lifetime plus 5 minutes, then leaves the JWKS.
+- **Rotate now**: `npm run bootstrap -- --rotate-signing-key`, or
+  `POST /admin/keys/rotate` on the admin listener.
+- **Compromised key**: add `--compromised` (or send
+  `{"compromised": true}`). The old keys stop verifying immediately —
+  every token they signed dies and users log in again.
 
 Registering never makes anyone OWNER of an existing organization (and
 there is no way to join an org by naming its slug). Once the person who
@@ -479,8 +502,8 @@ query Me {
 
 The repo ships a Postman collection at [`postman/Cerberus.postman_collection.json`](postman/).
 It has 45 requests across 16 folders (Identity, Auth, Sessions, OAuth2, Engagement,
-Apps, Admin, GraphQL, Examples). The first-run sequence is `Auth → rotate-key →
-OAuth/token → Identity/me`. Login scripts auto-save `accessToken` and
+Apps, Admin, GraphQL, Examples). The first-run sequence is `Identity/register →
+OAuth/token → Identity/me` (the server creates its signing key at boot). Login scripts auto-save `accessToken` and
 `refreshToken` to collection variables.
 
 ```bash

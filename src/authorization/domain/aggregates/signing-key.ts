@@ -1,137 +1,180 @@
 import { Clock, DomainError } from '../../../shared/domain';
-import { DomainEvent } from '../../../shared/domain/events/domain-event';
 
 /**
- * A single signing keypair.
+ * Where a signing key is in its life:
  *
- * Each row in `signing_keys` represents one RSA key. One is `isCurrent`
- * at a time (the one that signs new tokens); older keys remain valid
- * for verification until their `expiresAt` (so tokens issued during a
- * rotation window still verify). `retiredAt` marks when the key stopped
- * being used for signing.
+ *   NEXT    — generated ahead of a scheduled rotation and published in the
+ *             JWKS, so verifiers with a cached JWKS already know it before
+ *             the first token it signs reaches them. Signs nothing.
+ *   ACTIVE  — signs every new token. At most one at a time.
+ *   RETIRED — signs nothing; verifies tokens it signed until `expiresAt`,
+ *             then leaves the JWKS and is eventually deleted.
+ */
+export type SigningKeyStatus = 'NEXT' | 'ACTIVE' | 'RETIRED';
+
+/**
+ * One RSA signing key pair (RS256).
  *
- * `kid` is the key identifier — it's exposed in the JWT header
- * (`{ "alg": "RS256", "kid": "...", "typ": "JWT" }`) and in the JWKS.
+ * The private key is held SEALED (see `PrivateKeyCipher`): this aggregate
+ * never sees it in clear. `kid` is the key identifier in the JWT header
+ * and the JWKS.
  *
  * Invariants:
- *   * `privatePem` and `publicPem` are PEM-encoded PKCS#8 / SPKI.
- *   * At most one row has `isCurrent = true` at any moment.
- *   * `retiredAt` is set BEFORE `expiresAt`; both are set when the key
- *     is no longer current. Newly-created keys have both `null`.
+ *   * ACTIVE has `activatedAt`; RETIRED has `retiredAt` and `expiresAt`.
+ *   * NEXT and ACTIVE have no `expiresAt` (they verify until retired).
+ *   * Transitions only go NEXT → ACTIVE → RETIRED (a NEXT key may also be
+ *     discarded straight to RETIRED by an emergency rotation).
  */
 export class SigningKey {
   private constructor(
     public readonly id: string,
     public readonly kid: string,
     public readonly algorithm: string,
-    public readonly privatePem: string,
+    public readonly sealedPrivateKey: string,
     public readonly publicPem: string,
     public readonly createdAt: Date,
+    public readonly status: SigningKeyStatus,
+    public readonly activatedAt: Date | null,
     public readonly retiredAt: Date | null,
     public readonly expiresAt: Date | null,
-    public readonly isCurrent: boolean,
-    private readonly pendingEvents: DomainEvent[],
   ) {}
 
-  // -------------------------------------------------------------------------
-  // Factory: new keypair (about to become current)
-  // -------------------------------------------------------------------------
-
-  public static create(params: {
+  /** A freshly generated key, published but not yet signing. */
+  public static createNext(params: {
     id: string;
     kid: string;
     algorithm: string;
-    privatePem: string;
+    sealedPrivateKey: string;
     publicPem: string;
     clock: Clock;
   }): SigningKey {
-    const now = params.clock.now();
+    assertPublicKeyFormat(params.publicPem);
     return new SigningKey(
       params.id,
       params.kid,
       params.algorithm,
-      params.privatePem,
+      params.sealedPrivateKey,
       params.publicPem,
-      now,
+      params.clock.now(),
+      'NEXT',
       null,
       null,
-      true, // a brand-new key is current by default
-      [],
+      null,
     );
   }
-
-  // -------------------------------------------------------------------------
-  // Factory: rehydrate from persistence
-  // -------------------------------------------------------------------------
 
   public static fromPersistence(params: {
     id: string;
     kid: string;
     algorithm: string;
-    privatePem: string;
+    sealedPrivateKey: string;
     publicPem: string;
     createdAt: Date;
+    status: SigningKeyStatus;
+    activatedAt: Date | null;
     retiredAt: Date | null;
     expiresAt: Date | null;
-    isCurrent: boolean;
   }): SigningKey {
     return new SigningKey(
       params.id,
       params.kid,
       params.algorithm,
-      params.privatePem,
+      params.sealedPrivateKey,
       params.publicPem,
       params.createdAt,
+      params.status,
+      params.activatedAt,
       params.retiredAt,
       params.expiresAt,
-      params.isCurrent,
-      [],
     );
   }
 
-  /**
-   * Mark this key as no longer current. Sets `retiredAt` to now and
-   * clears `isCurrent`. The key continues to verify until `expiresAt`.
-   *
-   * Idempotent — calling twice has no effect.
-   */
-  public retire(clock: Clock, verificationGraceSeconds: number): SigningKey {
-    if (this.retiredAt !== null || !this.isCurrent) {
-      return this;
+  /** NEXT → ACTIVE: start signing. */
+  public activate(clock: Clock): SigningKey {
+    if (this.status !== 'NEXT') {
+      throw new DomainError(
+        'domain.invariant_violation',
+        `Only a NEXT signing key can be activated (kid=${this.kid} is ${this.status})`,
+      );
     }
+    return this.with({ status: 'ACTIVE', activatedAt: clock.now() });
+  }
+
+  /**
+   * Stop signing; keep verifying until every token this key signed has
+   * expired (`longestTokenTtlSeconds` + clock skew).
+   */
+  public retire(clock: Clock, longestTokenTtlSeconds: number): SigningKey {
+    if (this.status === 'RETIRED') return this;
     const now = clock.now();
+    return this.with({
+      status: 'RETIRED',
+      retiredAt: now,
+      expiresAt: retiredKeyExpiresAt(now, longestTokenTtlSeconds),
+    });
+  }
+
+  /**
+   * Compromised: stop signing AND verifying now. Every token this key
+   * signed stops verifying (within the verifier cache's lifetime) and the
+   * key leaves the JWKS.
+   */
+  public expireNow(clock: Clock): SigningKey {
+    const now = clock.now();
+    return this.with({
+      status: 'RETIRED',
+      retiredAt: this.retiredAt ?? now,
+      expiresAt: now,
+    });
+  }
+
+  public canSign(): boolean {
+    return this.status === 'ACTIVE';
+  }
+
+  /**
+   * Published in the JWKS and accepted for verification at `when`:
+   * NEXT and ACTIVE always, RETIRED until `expiresAt`.
+   */
+  public canVerifyAt(when: Date): boolean {
+    return this.expiresAt === null || this.expiresAt.getTime() > when.getTime();
+  }
+
+  private with(
+    changes: Partial<
+      Pick<SigningKey, 'status' | 'activatedAt' | 'retiredAt' | 'expiresAt'>
+    >,
+  ): SigningKey {
     return new SigningKey(
       this.id,
       this.kid,
       this.algorithm,
-      this.privatePem,
+      this.sealedPrivateKey,
       this.publicPem,
       this.createdAt,
-      now,
-      new Date(now.getTime() + verificationGraceSeconds * 1000),
-      false,
-      this.pendingEvents,
+      changes.status ?? this.status,
+      changes.activatedAt !== undefined
+        ? changes.activatedAt
+        : this.activatedAt,
+      changes.retiredAt !== undefined ? changes.retiredAt : this.retiredAt,
+      changes.expiresAt !== undefined ? changes.expiresAt : this.expiresAt,
     );
   }
 
-  /** True if the key is current AND can sign new tokens. */
-  public canSign(): boolean {
-    return this.isCurrent && this.retiredAt === null;
-  }
-
-  /**
-   * True if the key can be used to verify a token (current, or retired
-   * but not yet expired).
-   */
-  public canVerifyAt(when: Date): boolean {
-    if (this.expiresAt !== null && this.expiresAt.getTime() <= when.getTime()) {
-      return false;
-    }
-    return true;
-  }
-
-  public pullDomainEvents(): DomainEvent[] {
-    return [...this.pendingEvents];
+  /** The same key with its private key re-sealed (encryption-key change). */
+  public withSealedPrivateKey(sealedPrivateKey: string): SigningKey {
+    return new SigningKey(
+      this.id,
+      this.kid,
+      this.algorithm,
+      sealedPrivateKey,
+      this.publicPem,
+      this.createdAt,
+      this.status,
+      this.activatedAt,
+      this.retiredAt,
+      this.expiresAt,
+    );
   }
 }
 
@@ -157,21 +200,7 @@ export function retiredKeyExpiresAt(
   );
 }
 
-/**
- * Validate the format of an RSA keypair's PEM strings. We do a quick
- * presence check — full validation is the responsibility of the
- * signing library (`jose`).
- */
-export function assertKeyFormat(privatePem: string, publicPem: string): void {
-  if (
-    !privatePem.includes('BEGIN PRIVATE KEY') &&
-    !privatePem.includes('BEGIN RSA PRIVATE KEY')
-  ) {
-    throw new DomainError(
-      'domain.invariant_violation',
-      'privatePem is not a valid PEM-encoded private key',
-    );
-  }
+function assertPublicKeyFormat(publicPem: string): void {
   if (!publicPem.includes('BEGIN PUBLIC KEY')) {
     throw new DomainError(
       'domain.invariant_violation',

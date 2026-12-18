@@ -1,4 +1,8 @@
 import Joi from 'joi';
+import {
+  DEV_SIGNING_KEY_ENCRYPTION_KEY,
+  isBase64Key32,
+} from './signing-key-encryption';
 
 /**
  * Known dev-only default secrets. Used as Joi defaults outside production
@@ -133,6 +137,48 @@ export const envValidationSchema = Joi.object({
       // eslint-disable-next-line @typescript-eslint/no-unsafe-return
       return value;
     }),
+  /**
+   * Key-encryption key for private signing keys at rest: base64 of
+   * exactly 32 bytes. The dev default is refused in production.
+   */
+  SIGNING_KEY_ENCRYPTION_KEY: Joi.string()
+    .default(DEV_SIGNING_KEY_ENCRYPTION_KEY)
+    .custom((value: string, helpers) => {
+      if (!isBase64Key32(value)) {
+        return helpers.error('any.invalid', {
+          message:
+            'SIGNING_KEY_ENCRYPTION_KEY must be base64 of 32 bytes. Generate with: openssl rand -base64 32',
+        });
+      }
+      if (
+        process.env['NODE_ENV'] === 'production' &&
+        value === DEV_SIGNING_KEY_ENCRYPTION_KEY
+      ) {
+        return helpers.error('any.invalid', {
+          message:
+            'SIGNING_KEY_ENCRYPTION_KEY must be set in production (not the dev default). Generate with: openssl rand -base64 32',
+        });
+      }
+      return value;
+    }),
+  SIGNING_KEY_ENCRYPTION_KEY_PREVIOUS: Joi.string()
+    .allow('')
+    .custom((value: string, helpers) =>
+      value === '' || isBase64Key32(value)
+        ? value
+        : helpers.error('any.invalid', {
+            message:
+              'SIGNING_KEY_ENCRYPTION_KEY_PREVIOUS must be base64 of 32 bytes',
+          }),
+    ),
+  // 0 turns scheduled rotation off (manual / emergency rotation still work).
+  SIGNING_KEY_ROTATION_DAYS: Joi.number().integer().min(0).max(365).default(30),
+  SIGNING_KEY_PREPUBLISH_SECONDS: Joi.number()
+    .integer()
+    .min(60)
+    .max(7 * 24 * 3600)
+    .default(3600),
+  JWKS_MAX_AGE_SECONDS: Joi.number().integer().min(0).max(86_400).default(300),
 
   // --------------------------------------------------------------------
   // Datastores

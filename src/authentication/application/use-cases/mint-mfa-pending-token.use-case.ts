@@ -1,17 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
-  DomainError,
   TRANSACTION_RUNNER,
   TransactionRunner,
   Tx,
 } from '../../../shared/domain';
 import { AppConfig } from '../../../config/configuration';
 import { JwtSignerService } from '../../../authorization/infrastructure/crypto/jwt-signer.service';
-import {
-  SIGNING_KEY_REPOSITORY,
-  SigningKeyRepository,
-} from '../../../authorization/domain/ports/signing-key.repository.port';
 import { MFA_PENDING_TOKEN_TYPE } from '../../../authorization/domain/value-objects/token-types';
 
 export interface MintMfaPendingTokenInput {
@@ -47,8 +42,6 @@ export interface MintMfaPendingTokenInput {
 export class MintMfaPendingTokenUseCase {
   public constructor(
     @Inject(TRANSACTION_RUNNER) private readonly txRunner: TransactionRunner,
-    @Inject(SIGNING_KEY_REPOSITORY)
-    private readonly keyRepo: SigningKeyRepository,
     private readonly jwtSigner: JwtSignerService,
     private readonly configService: ConfigService,
   ) {}
@@ -67,14 +60,7 @@ export class MintMfaPendingTokenUseCase {
       );
 
     return this.txRunner.run<string>(async (tx: Tx) => {
-      const key = await this.keyRepo.getCurrent(tx);
-      if (!key.canSign()) {
-        throw new DomainError(
-          'authorization.token.invalid',
-          'No active signing key available',
-        );
-      }
-      return this.jwtSigner.sign({
+      return this.jwtSigner.signWithActiveKey(tx, {
         payload: {
           // Not a user access token: only the MFA verify endpoints
           // accept it, and only for the session in `sid`.
@@ -83,8 +69,6 @@ export class MintMfaPendingTokenUseCase {
           sid: input.sessionId,
           scope: 'mfa:verify',
         },
-        privatePem: key.privatePem,
-        kid: key.kid,
         issuer,
         audience,
         ttlSeconds,

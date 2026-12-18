@@ -21,10 +21,6 @@ import {
   OrganizationRepository,
 } from '../../../identity/domain/ports/organization.repository.port';
 import { OrgSlug } from '../../../identity/domain/value-objects/org-slug';
-import {
-  SIGNING_KEY_REPOSITORY,
-  SigningKeyRepository,
-} from '../../domain/ports/signing-key.repository.port';
 import { JwtSignerService } from '../../infrastructure/crypto/jwt-signer.service';
 import { AppConfig } from '../../../config/configuration';
 import { RecordAuditEventUseCase } from '../../../engagement/application/use-cases/record-audit-event.use-case';
@@ -97,8 +93,6 @@ export class IssueClientCredentialsAccessTokenUseCase {
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(ID_GENERATOR) private readonly idGenerator: IdGenerator,
     @Inject(APP_REPOSITORY) private readonly appRepo: AppRepository,
-    @Inject(SIGNING_KEY_REPOSITORY)
-    private readonly keyRepo: SigningKeyRepository,
     @Inject(ORGANIZATION_REPOSITORY)
     private readonly orgRepo: OrganizationRepository,
     private readonly hasher: Argon2AppApiKeyHasher,
@@ -213,14 +207,6 @@ export class IssueClientCredentialsAccessTokenUseCase {
       const granted = requestedScopes.filter((s) => allowedScopes.includes(s));
       const scopeString = granted.join(' ');
 
-      // Step 6: sign.
-      const key = await this.keyRepo.getCurrent(tx);
-      if (!key.canSign()) {
-        throw new DomainError(
-          'authorization.token.invalid',
-          'No active signing key available',
-        );
-      }
       const payload: Record<string, unknown> = {
         sub: app.id,
         // V1.6: explicit `typ` claim so resource servers can
@@ -236,10 +222,8 @@ export class IssueClientCredentialsAccessTokenUseCase {
         jti: this.idGenerator.generate(),
       };
 
-      const tokenStr = await this.jwtSigner.sign({
+      const tokenStr = await this.jwtSigner.signWithActiveKey(tx, {
         payload,
-        privatePem: key.privatePem,
-        kid: key.kid,
         issuer,
         audience,
         ttlSeconds,

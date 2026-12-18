@@ -310,25 +310,30 @@ model SigningKey {
   /// Key ID — short, URL-safe. Exposed in the JWT header and JWKS.
   kid        String    @unique
   algorithm  String /// e.g. "RS256".
-  /// PEM-encoded private key (PKCS#8). The whole row is application-secret.
+  /// The PKCS#8 private key, SEALED: AES-256-GCM under
+  /// SIGNING_KEY_ENCRYPTION_KEY, bound to this row's kid
+  /// (`sk1:<kekId>:<iv>:<tag>:<ciphertext>`). Never stored in clear; rows
+  /// written before encryption are sealed at boot.
   privatePem String
   /// PEM-encoded public key (SPKI). Embedded in the JWKS.
   publicPem  String
   createdAt  DateTime  @default(now())
-  /// When this key was rotated out of signing duty. Tokens signed before this
-  /// still verify against it until `expiresAt`.
+  /// NEXT    — published in the JWKS ahead of use, signs nothing yet.
+  /// ACTIVE  — signs new tokens. At most one (partial unique index
+  ///           `signing_keys_one_active`, SQL only).
+  /// RETIRED — verify-only until `expiresAt`.
+  /// At most one NEXT as well (`signing_keys_one_next`). Prisma cannot
+  /// express partial indexes; do not drop them.
+  status      SigningKeyStatus @default(NEXT)
+  /// When this key started signing.
+  activatedAt DateTime?
+  /// When this key stopped signing.
   retiredAt  DateTime?
-  /// When verifications stop accepting this key. Typically `retiredAt + ttl`.
+  /// When this key stops verifying and leaves the JWKS: the longest token
+  /// lifetime after retirement — or immediately, for a compromised key.
   expiresAt  DateTime?
-  /// Whether this is the active signing key. There is at most one row with
-  /// `isCurrent = true` at any time — this is ENFORCED by the partial unique
-  /// index `signing_keys_one_current` (migration 20261019_d1_signing_key_single_current).
-  /// Prisma cannot express partial indexes, so the constraint lives in SQL
-  /// only; do not drop it. Two concurrent rotations now fail the second
-  /// commit with P2002 instead of silently creating two "current" keys.
-  isCurrent  Boolean   @default(false)
 
-  @@index([isCurrent])
+  @@index([status])
   @@map("signing_keys")
 }
 
@@ -497,6 +502,12 @@ enum Role {
 }
 
 /// Why a session was revoked. Stored for audit and for the support team.
+enum SigningKeyStatus {
+  NEXT
+  ACTIVE
+  RETIRED
+}
+
 enum RevokeReason {
   USER_LOGOUT
   PASSWORD_CHANGED

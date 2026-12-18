@@ -125,7 +125,7 @@ export class PrismaCleanupRepository extends CleanupRepository {
     deleted.signing_keys = await this.tryDelete(() =>
       client.signingKey.deleteMany({
         where: {
-          isCurrent: false,
+          status: 'RETIRED',
           expiresAt: {
             lt: new Date(Date.now() - ttls.signingKeyTtlDays * 86_400_000),
           },
