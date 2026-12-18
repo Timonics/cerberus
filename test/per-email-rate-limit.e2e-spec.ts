@@ -47,6 +47,7 @@ import { AuthorizationModule } from '../src/authorization/authorization.module';
 import { EngagementModule } from '../src/engagement/engagement.module';
 import { AppsModule } from '../src/apps/apps.module';
 import { OrgAdministrationModule } from '../src/administration/org-administration.module';
+import { ServicesModule } from '../src/services/services.module';
 import { GraphqlModule } from '../src/graphql/graphql.module';
 import { CleanupModule } from '../src/cleanup/cleanup.module';
 import { DomainErrorFilter } from '../src/shared/interfaces/domain-error.filter';
@@ -83,6 +84,9 @@ describe('Per-email rate limit (integration)', () => {
         AuthorizationModule,
         EngagementModule,
         AppsModule,
+        // Mirrors AppModule. (The operator AdminModule used to supply this
+        // transitively; the public app no longer loads that module.)
+        ServicesModule,
         OrgAdministrationModule,
         GraphqlModule,
         CleanupModule,
