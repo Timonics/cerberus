@@ -35,6 +35,9 @@ export abstract class AppRepository {
    * audit but can no longer be used to authenticate.
    */
   public abstract revokeKey(tx: Tx, keyId: string, clock: Clock): Promise<void>;
+
+  /** Every app (live and revoked), newest first, with its current key. */
+  public abstract listAll(tx: Tx): Promise<ReadonlyArray<App>>;
 }
 
 export const APP_REPOSITORY = Symbol('AppRepository');

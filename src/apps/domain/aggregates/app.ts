@@ -207,10 +207,13 @@ export class App {
   }
 }
 
+/** Recognisable prefix of app API keys (lets secret scanners find leaks). */
+export const APP_API_KEY_PREFIX = 'cerb_app_';
+
 /**
- * Generate a fresh 32-byte base64url-encoded app API key plaintext.
- * 256 bits of entropy; argon2id-hashed before storage.
+ * A fresh app API key: `cerb_app_` + 32 random bytes (base64url). 256
+ * bits of entropy; stored as a SHA-256 hash.
  */
 export function generateAppApiKeyPlaintext(): string {
-  return randomBytes(32).toString('base64url');
+  return APP_API_KEY_PREFIX + randomBytes(32).toString('base64url');
 }

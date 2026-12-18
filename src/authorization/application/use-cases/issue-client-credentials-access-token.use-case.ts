@@ -15,7 +15,7 @@ import {
   APP_REPOSITORY,
   AppRepository,
 } from '../../../apps/domain/ports/app.repository.port';
-import { Argon2AppApiKeyHasher } from '../../../apps/infrastructure/security/argon2-app-api-key.hasher';
+import { AppApiKeyHasher } from '../../../apps/infrastructure/security/app-api-key.hasher';
 import {
   ORGANIZATION_REPOSITORY,
   OrganizationRepository,
@@ -95,7 +95,7 @@ export class IssueClientCredentialsAccessTokenUseCase {
     @Inject(APP_REPOSITORY) private readonly appRepo: AppRepository,
     @Inject(ORGANIZATION_REPOSITORY)
     private readonly orgRepo: OrganizationRepository,
-    private readonly hasher: Argon2AppApiKeyHasher,
+    private readonly hasher: AppApiKeyHasher,
     private readonly jwtSigner: JwtSignerService,
     private readonly configService: ConfigService,
     private readonly recordAuditEventUc: RecordAuditEventUseCase,

@@ -265,10 +265,10 @@ export const envValidationSchema = Joi.object({
   ARGON2_TIME_COST: Joi.number().integer().min(2).default(3),
   ARGON2_PARALLELISM: Joi.number().integer().min(1).max(16).default(1),
 
-  // V1.7: ProductionAdminGuard. Forced on in production via the
-  // guard's own NODE_ENV check; setting this to true also turns
-  // it on in dev/staging. Default false.
-  REQUIRE_ADMIN_FOR_REGISTRATION: Joi.boolean().default(false),
+  // Public app registration (POST /v1/apps, GraphQL registerApp). Unset:
+  // on outside production, off in production — where apps are registered
+  // on the admin plane (POST /admin/apps, `npm run admin -- apps register`).
+  PUBLIC_APP_REGISTRATION: Joi.boolean(),
 
   // V1.5: HTTP hardening — body size + request/response timeouts.
   // Defaults match the values in src/config/configuration.ts; the

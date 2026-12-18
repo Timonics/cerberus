@@ -11,7 +11,7 @@ import {
   APP_REPOSITORY,
   AppRepository,
 } from '../../domain/ports/app.repository.port';
-import { Argon2AppApiKeyHasher } from '../../infrastructure/security/argon2-app-api-key.hasher';
+import { AppApiKeyHasher } from '../../infrastructure/security/app-api-key.hasher';
 
 export interface VerifyAppApiKeyInput {
   appId: string;
@@ -52,7 +52,7 @@ export class VerifyAppApiKeyUseCase {
     @Inject(TRANSACTION_RUNNER) private readonly txRunner: TransactionRunner,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(APP_REPOSITORY) private readonly repo: AppRepository,
-    private readonly hasher: Argon2AppApiKeyHasher,
+    private readonly hasher: AppApiKeyHasher,
   ) {}
 
   public async execute(

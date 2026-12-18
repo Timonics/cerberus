@@ -1,5 +1,8 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayNotEmpty,
+  IsArray,
+  IsEmail,
   IsISO8601,
   IsInt,
   IsOptional,
@@ -23,10 +26,24 @@ export class IssueAdminApiKeyDto {
   @Max(60 * 60 * 24 * 365) // 1 year maximum
   public ttlSeconds!: number;
 
+  /**
+   * What the new key may do: AdminPermission names, or `*`. Only
+   * permissions the calling key itself holds can be granted.
+   */
+  @IsArray()
+  @ArrayNotEmpty()
+  @IsString({ each: true })
+  public permissions!: string[];
+
   @IsOptional()
   @IsString()
   @Length(0, 255)
   public notes?: string;
+}
+
+export class AssignOrganizationOwnerDto {
+  @IsEmail()
+  public email!: string;
 }
 
 export class ListAdminApiKeysQueryDto {

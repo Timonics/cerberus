@@ -12,7 +12,7 @@ import {
 } from '../../../shared/domain';
 import { App, generateAppApiKeyPlaintext } from '../../domain/aggregates/app';
 import { AppApiKey } from '../../domain/aggregates/app-api-key';
-import { Argon2AppApiKeyHasher } from '../../infrastructure/security/argon2-app-api-key.hasher';
+import { AppApiKeyHasher } from '../../infrastructure/security/app-api-key.hasher';
 import {
   APP_REPOSITORY,
   AppRepository,
@@ -97,7 +97,7 @@ export class RegisterAppUseCase {
     @Inject(APP_REPOSITORY) private readonly repo: AppRepository,
     @Inject(ORGANIZATION_REPOSITORY)
     private readonly organizationRepo: OrganizationRepository,
-    private readonly hasher: Argon2AppApiKeyHasher,
+    private readonly hasher: AppApiKeyHasher,
     private readonly recordAuditEventUc: RecordAuditEventUseCase,
   ) {}
 

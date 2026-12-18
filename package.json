@@ -17,6 +17,7 @@
     "start:debug": "node scripts/copy-graphql-sdl.js && node scripts/copy-openapi.js && nest start --debug --watch",
     "start:prod": "node dist/main.js",
     "bootstrap": "node dist/cli/bootstrap.js",
+    "admin": "node dist/cli/admin.js",
     "lint": "eslint \"{src,test}/**/*.ts\" --max-warnings 0",
     "lint:fix": "eslint \"{src,test}/**/*.ts\" --fix",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",

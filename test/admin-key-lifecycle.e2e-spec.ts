@@ -42,6 +42,8 @@ describe('Admin API key lifecycle (integration)', () => {
       name: 'ci-test-sibling',
       createdBy: 'ci@cerberus.local',
       ttlSeconds: 3600,
+      permissions: ['*'],
+      grantorPermissions: null,
     });
 
     // 1. Issue.
@@ -49,10 +51,14 @@ describe('Admin API key lifecycle (integration)', () => {
       name: 'ci-test-key',
       createdBy: 'ci@cerberus.local',
       ttlSeconds: 3600,
+      permissions: ['*'],
+      grantorPermissions: null,
     });
     expect(issued.key.id).toBeTruthy();
     expect(issued.plaintextToken).toBeTruthy();
-    expect(issued.key.role.value).toBe('ADMIN');
+    expect(issued.key.permissions).toEqual(['*']);
+    // New-format key: the id is inside the token.
+    expect(issued.plaintextToken).toMatch(/^cerb_admin_[0-9a-f]{32}_/);
     expect(issued.key.revokedAt).toBeNull();
 
     // 2. First revoke — succeeds (sibling keeps the guard happy).
@@ -70,6 +76,8 @@ describe('Admin API key lifecycle (integration)', () => {
         name: 'bad-ttl',
         createdBy: 'ci@cerberus.local',
         ttlSeconds: 0,
+        permissions: ['*'],
+        grantorPermissions: null,
       }),
     ).rejects.toMatchObject({
       code: 'admin.api_key.ttl_non_positive',
@@ -98,6 +106,8 @@ describe('Admin API key lifecycle (integration)', () => {
         name: `last-active-${Date.now()}`,
         createdBy: 'ci@cerberus.local',
         ttlSeconds: 3600,
+        permissions: ['*'],
+        grantorPermissions: null,
       });
       // Drain all other active keys.
       for (;;) {

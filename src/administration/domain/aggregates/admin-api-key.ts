@@ -1,44 +1,31 @@
 import { randomBytes } from 'node:crypto';
 import { Clock, DomainError } from '../../../shared/domain';
-import { AdminRole, AdminRoleLiteral } from '../value-objects/admin-role';
+import { grantsPermission } from '../value-objects/admin-permission';
+
+/** Recognisable prefix of admin API keys (lets secret scanners find leaks). */
+export const ADMIN_API_KEY_PREFIX = 'cerb_admin_';
 
 /**
- * An admin API key.
+ * An operator's API key for the admin plane.
  *
- * Lifecycle:
- *   * `issue()` — operator calls this through
- *     `IssueAdminApiKeyUseCase`. A random 32-byte token is generated,
- *     argon2id-hashed, the plaintext token is returned exactly once,
- *     and the aggregate is persisted with the hash.
- *   * `verify()` — called on every admin request. Re-hashes the
- *     presented plaintext with argon2id and constant-time-compares
- *     against `this.keyHash`.
- *   * `markUsed()` — updated on every successful verification to
- *     support audit + last-used-at dashboards.
- *   * `revoke()` — soft-revokes (sets `revokedAt`). Future `verify()`
- *     calls return false.
- *   * `isAliveAt(when)` — composite check used by the repository
- *     lookup: revoked AND expired keys are filtered out.
+ * Plaintext format: `cerb_admin_<id as 32 hex>_<43-char base64url secret>`.
+ * The id inside the token finds the row in one indexed read; the whole
+ * token is checked against `keyHash` (SHA-256, constant time). The
+ * plaintext is shown once at issue and never stored.
  *
- * Plaintext tokens are NEVER persisted. The argon2id hash is
- * `String`-typed and stored as `VARCHAR(255)` to fit argon2id's
- * default encoded representation ($argon2id$v=19$m=...).
+ * Keys issued before this format (no prefix) are "legacy": found through
+ * the HMAC `lookupToken` and an argon2 hash. They keep working until they
+ * expire or are revoked.
+ *
+ * `permissions` lists what the key may do (see AdminPermission).
  */
 export class AdminApiKey {
   private constructor(
     public readonly id: string,
     public readonly name: string,
     public readonly keyHash: string,
-    /**
-     * V1.5: deterministic HMAC-SHA256 of the plaintext token. Used as
-     * the lookup key in the DB (UNIQUE INDEX). Without this, every
-     * admin request has to scan all keys and run argon2 verify on each
-     * one — O(N), and the order leaks timing information. With this,
-     * lookup is O(1) and we only run argon2 once per request (on the
-     * one candidate row).
-     */
-    public readonly lookupToken: string,
-    public readonly role: AdminRole,
+    public readonly lookupToken: string | null,
+    public readonly permissions: ReadonlyArray<string>,
     public readonly createdAt: Date,
     public readonly createdBy: string,
     public readonly lastUsedAt: Date | null,
@@ -50,10 +37,8 @@ export class AdminApiKey {
   public static issue(params: {
     id: string;
     name: string;
-    plaintextToken: string;
     keyHash: string;
-    lookupToken: string;
-    role: AdminRoleLiteral;
+    permissions: ReadonlyArray<string>;
     createdBy: string;
     clock: Clock;
     ttlSeconds: number;
@@ -67,15 +52,12 @@ export class AdminApiKey {
         'Admin API key TTL must be positive',
       );
     }
-    // Suppress unused-arg lint — the plaintext is intentionally NOT
-    // stored in the aggregate; the use-case returns it separately.
-    void params.plaintextToken;
     return new AdminApiKey(
       params.id,
       params.name.trim(),
       params.keyHash,
-      params.lookupToken,
-      AdminRole.create(params.role),
+      null,
+      [...params.permissions],
       now,
       params.createdBy.trim(),
       null,
@@ -89,8 +71,8 @@ export class AdminApiKey {
     id: string;
     name: string;
     keyHash: string;
-    lookupToken: string;
-    role: string;
+    lookupToken: string | null;
+    permissions: ReadonlyArray<string>;
     createdAt: Date;
     createdBy: string;
     lastUsedAt: Date | null;
@@ -103,7 +85,7 @@ export class AdminApiKey {
       params.name,
       params.keyHash,
       params.lookupToken,
-      AdminRole.rehydrate(params.role),
+      [...params.permissions],
       params.createdAt,
       params.createdBy,
       params.lastUsedAt,
@@ -120,7 +102,7 @@ export class AdminApiKey {
       this.name,
       this.keyHash,
       this.lookupToken,
-      this.role,
+      this.permissions,
       this.createdAt,
       this.createdBy,
       this.lastUsedAt,
@@ -130,33 +112,28 @@ export class AdminApiKey {
     );
   }
 
-  public markUsed(clock: Clock): AdminApiKey {
-    return new AdminApiKey(
-      this.id,
-      this.name,
-      this.keyHash,
-      this.lookupToken,
-      this.role,
-      this.createdAt,
-      this.createdBy,
-      clock.now(),
-      this.expiresAt,
-      this.revokedAt,
-      this.notes,
-    );
-  }
-
   public isAliveAt(when: Date): boolean {
     if (this.revokedAt !== null) return false;
-    if (this.expiresAt.getTime() <= when.getTime()) return false;
-    return true;
+    return this.expiresAt.getTime() > when.getTime();
+  }
+
+  public grants(permission: string): boolean {
+    return grantsPermission(this.permissions, permission);
   }
 }
 
+/** A new plaintext admin key for the key with id `id`. */
+export function generateAdminApiKeyPlaintext(id: string): string {
+  return `${ADMIN_API_KEY_PREFIX}${id.replace(/-/g, '')}_${randomBytes(32).toString('base64url')}`;
+}
+
 /**
- * Generate a fresh 32-byte base64url-encoded admin API key plaintext.
- * 256 bits of entropy; argon2id-hashed before storage.
+ * The key id inside a new-format plaintext key, or null for anything else
+ * (a legacy key, or garbage).
  */
-export function generateAdminApiKeyPlaintext(): string {
-  return randomBytes(32).toString('base64url');
+export function adminApiKeyIdFrom(plaintext: string): string | null {
+  const match = /^cerb_admin_([0-9a-f]{32})_[A-Za-z0-9_-]{43}$/.exec(plaintext);
+  if (!match) return null;
+  const hex = match[1];
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }

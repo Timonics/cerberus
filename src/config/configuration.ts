@@ -248,14 +248,15 @@ export interface AppConfig {
     argon2TimeCost: number;
     /** argon2id parallelism. Default 1 (single-threaded). */
     argon2Parallelism: number;
+  };
+
+  apps: {
     /**
-     * V1.7: when true, self-service endpoints like
-     * `POST /v1/apps` (register) require a valid admin API key
-     * in the `Authorization: Bearer *** header, regardless
-     * of NODE_ENV. Default false — but ProductionAdminGuard
-     * also forces this on when `NODE_ENV=production`.
+     * Whether the PUBLIC API may register apps (`POST /v1/apps`, GraphQL
+     * `registerApp`). Default: on outside production, off in production,
+     * where apps are registered on the admin plane.
      */
-    requireAdminForRegistration: boolean;
+    publicRegistration: boolean;
   };
 }
 
@@ -377,10 +378,12 @@ export const configuration = (): AppConfig => {
       argon2MemoryCost: Number(process.env.ARGON2_MEMORY_COST ?? 65_536),
       argon2TimeCost: Number(process.env.ARGON2_TIME_COST ?? 3),
       argon2Parallelism: Number(process.env.ARGON2_PARALLELISM ?? 1),
-      // Forced on in NODE_ENV=production via ProductionAdminGuard;
-      // set to true to also force it on in dev/staging.
-      requireAdminForRegistration:
-        (process.env.REQUIRE_ADMIN_FOR_REGISTRATION ?? 'false') === 'true',
+    },
+
+    apps: {
+      publicRegistration:
+        (process.env.PUBLIC_APP_REGISTRATION ??
+          String(process.env.NODE_ENV !== 'production')) === 'true',
     },
 
     http: {

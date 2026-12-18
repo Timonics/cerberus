@@ -17,20 +17,17 @@ import { RotateAppApiKeyUseCase } from '../../application/use-cases/rotate-app-a
 import { RevokeAppUseCase } from '../../application/use-cases/revoke-app.use-case';
 import { Public } from '../../../authorization/interfaces/security/public.decorator';
 import { VerifyAppApiKeyUseCase } from '../../application/use-cases/verify-app-api-key.use-case';
-import { ProductionAdminGuard } from '../../../common/security/production-admin.guard';
+import { PublicAppRegistrationGuard } from './public-app-registration.guard';
 
 /**
  * App registration + key-rotation endpoints.
  *
  * V1.5 (audit C2) hardening:
  *   * `register` (POST /v1/apps) — `@Public` in dev/staging so
- *     an operator can spin up an app without first minting an
- *     admin key. V1.7: behind `ProductionAdminGuard` which
- *     requires a valid admin `Authorization: Bearer *** header
- *     in `NODE_ENV=production` (or always, when
- *     `REQUIRE_ADMIN_FOR_REGISTRATION=true`). The guard's
- *     `domainErrorFilter` mapping turns a missing header into
- *     `admin.auth.missing` → 401.
+ *     a developer can spin up an app locally. Behind
+ *     `PublicAppRegistrationGuard`: OFF in production, where apps are
+ *     registered on the admin plane (`POST /admin/apps`, admin CLI) —
+ *     admin keys are never sent to the public port.
  *   * `rotateKey` (PATCH /v1/apps/:id/rotate-key) — now requires the
  *     app's CURRENT valid X-Cerberus-App-Id + X-Cerberus-App-Secret
  *     headers, and the `:id` URL param must match the X-Cerberus-App-Id.
@@ -82,7 +79,7 @@ export class AppsController {
   }
 
   @Public()
-  @UseGuards(ProductionAdminGuard)
+  @UseGuards(PublicAppRegistrationGuard)
   @Post()
   @HttpCode(HttpStatus.CREATED)
   public async register(

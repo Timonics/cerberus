@@ -5,10 +5,9 @@
  * (`@UseGuards(IpAllowlistGuard, AdminApiKeyGuard)`):
  *
  *   1. `IpAllowlistGuard` runs FIRST. A request from a non-allowlisted
- *      IP is rejected before the key is even looked at — it never
- *      reaches `AdminApiKeyGuard`, so the response is Nest's generic
- *      403 (the guard fails closed by returning `false`; no key
- *      material is probed, which is what makes the order safe).
+ *      IP is rejected (403 `admin.ip_not_allowed`) before the key is
+ *      even looked at — no key material is probed, which is what makes
+ *      the order safe.
  *   2. From an allowlisted IP, a missing `Authorization` header →
  *      401 `admin.auth.missing`.
  *   3. A garbage (well-formed but unknown) key → 401
@@ -77,6 +76,8 @@ describe('Admin surface negative auth (integration)', () => {
       name: `neg-auth-revoked-${Date.now()}`,
       createdBy: 'test-admin@cerberus.local',
       ttlSeconds: 3600,
+      permissions: ['*'],
+      grantorPermissions: null,
     });
     revokedToken = dead.plaintextToken;
     await prisma.adminApiKey.update({
@@ -105,14 +106,9 @@ describe('Admin surface negative auth (integration)', () => {
       .set('authorization', `Bearer ${garbageToken}`);
 
     expect(res.status).toBe(403);
-    // The guard fails closed by returning false, so Nest renders its
-    // generic Forbidden body — no domain code leaks (in particular
-    // nothing that would distinguish "bad IP" from "bad key").
-    expect(res.body).toEqual({
-      error: 'Forbidden',
-      message: 'Forbidden resource',
-      statusCode: 403,
-    });
+    // The refusal names the reason (the address) and says nothing about
+    // the key, which was never looked at.
+    expect(res.body.code).toBe('admin.ip_not_allowed');
   });
 
   it('rejects a missing Authorization header from an allowlisted IP (401, admin.auth.missing)', async () => {

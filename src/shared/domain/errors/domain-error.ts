@@ -56,7 +56,12 @@ export type DomainErrorCode =
   | 'admin.api_key.revoked'
   | 'admin.api_key.expired'
   | 'admin.api_key.ttl_non_positive'
-  | 'admin.role.unknown'
+  // Admin-key permissions: the key lacks the route's permission; a
+  // grant beyond the caller's own permissions; bad permission names.
+  | 'admin.permission_denied'
+  | 'admin.permission.escalation'
+  | 'admin.permission.unknown'
+  | 'admin.permission.required'
   | 'admin.ip_not_allowed'
   | 'admin.auth.missing'
   | 'admin.auth.invalid'
@@ -72,6 +77,8 @@ export type DomainErrorCode =
   // Apps (per-app integration credentials)
   | 'app.not_found'
   | 'app.revoked'
+  // Public app registration is off (production): use the admin plane.
+  | 'app.registration.disabled'
   | 'app.api_key.not_found'
   | 'app.api_key.revoked'
   | 'app.api_key.expired'

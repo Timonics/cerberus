@@ -26,6 +26,15 @@ export class PrismaAppRepository extends AppRepository {
     return row ? this.toDomain(row) : null;
   }
 
+  public async listAll(tx: Tx): Promise<ReadonlyArray<App>> {
+    const client = tx as PrismaTx;
+    const rows = await client.app.findMany({
+      orderBy: { createdAt: 'desc' },
+      include: { apiKeys: { orderBy: { createdAt: 'desc' }, take: 1 } },
+    });
+    return rows.map((row) => this.toDomain(row));
+  }
+
   public async findByIdempotencyKey(tx: Tx, key: string): Promise<App | null> {
     const client = tx as PrismaTx;
     const row = await client.app.findUnique({

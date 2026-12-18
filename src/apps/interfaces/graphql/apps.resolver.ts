@@ -1,10 +1,9 @@
-import { ExecutionContext } from '@nestjs/common';
 import { Args, Context, Int, Mutation, Resolver } from '@nestjs/graphql';
 import { RegisterAppUseCase } from '../../application/use-cases/register-app.use-case';
 import { RotateAppApiKeyUseCase } from '../../application/use-cases/rotate-app-api-key.use-case';
 import { RevokeAppUseCase } from '../../application/use-cases/revoke-app.use-case';
 import { VerifyAppApiKeyUseCase } from '../../application/use-cases/verify-app-api-key.use-case';
-import { ProductionAdminGuard } from '../../../common/security/production-admin.guard';
+import { PublicAppRegistrationGuard } from '../http/public-app-registration.guard';
 import { GraphqlContext } from '../../../graphql/graphql-context';
 import { GqlForbiddenException } from '../../../graphql/graphql-errors';
 import { App } from '../../domain/aggregates/app';
@@ -41,7 +40,7 @@ export class AppsGraphqlResolver {
     private readonly rotateKeyUc: RotateAppApiKeyUseCase,
     private readonly revokeAppUc: RevokeAppUseCase,
     private readonly verifyAppApiKeyUc: VerifyAppApiKeyUseCase,
-    private readonly productionAdminGuard: ProductionAdminGuard,
+    private readonly publicRegistrationGuard: PublicAppRegistrationGuard,
   ) {}
 
   /**
@@ -51,7 +50,7 @@ export class AppsGraphqlResolver {
    */
   @Mutation(() => 'RegisterAppPayload', {
     description:
-      'Register a new third-party application + mint its first API key. Returns the plaintext key exactly once. Requires a valid admin API key bearer token in production (mirrors REST /v1/apps); open in non-production.',
+      'Register a new third-party application + mint its first API key. Returns the plaintext key exactly once. Off in production (PUBLIC_APP_REGISTRATION), where apps are registered on the admin plane; open in development.',
   })
   public async registerApp(
     @Context() gqlContext: GraphqlContext,
@@ -66,15 +65,10 @@ export class AppsGraphqlResolver {
       idempotencyKey?: string;
     },
   ): Promise<{ app: any; apiKey: string | null }> {
-    // V1.7 (audit H-1): reuse the REST ProductionAdminGuard so the
-    // GraphQL path can never drift from the REST gate. The guard
-    // only needs the underlying express request; we hand it a
-    // minimal ExecutionContext shim around it.
-    await this.productionAdminGuard.canActivate({
-      switchToHttp: () => ({
-        getRequest: () => gqlContext.req,
-      }),
-    } as ExecutionContext);
+    // Same gate as REST POST /v1/apps: off in production, where apps
+    // are registered on the admin plane.
+    this.publicRegistrationGuard.canActivate();
+    void gqlContext;
     const { app, plaintextApiKey } = await this.registerAppUc.execute({
       name: input.name,
       description: input.description ?? undefined,

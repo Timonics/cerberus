@@ -104,7 +104,6 @@ export class DomainErrorFilter implements ExceptionFilter {
       case 'admin.auth.invalid':
       case 'admin.api_key.revoked':
       case 'admin.api_key.expired':
-      case 'admin.api_key.not_found':
       case 'admin.forbidden':
       case 'app.auth.missing':
       case 'app.auth.invalid':
@@ -119,10 +118,15 @@ export class DomainErrorFilter implements ExceptionFilter {
         return HttpStatus.UNAUTHORIZED;
 
       case 'admin.ip_not_allowed':
+      case 'admin.permission_denied': // the admin key lacks the route's permission
+      case 'admin.permission.escalation': // granting a permission the caller lacks
+      case 'app.registration.disabled': // public app registration is off (production)
       case 'app.revoked':
       case 'authentication.app_membership_required':
         return HttpStatus.FORBIDDEN;
 
+      case 'admin.permission.unknown':
+      case 'admin.permission.required':
       case 'admin.audit.search.too_broad':
       case 'admin.audit.search.invalid_int':
       case 'admin.audit.search.out_of_range':
@@ -133,6 +137,7 @@ export class DomainErrorFilter implements ExceptionFilter {
       case 'identity.user.not_found':
       case 'identity.mfa.not_enabled':
       case 'admin.user.mfa_not_enabled':
+      case 'admin.api_key.not_found':
       case 'app.not_found':
       case 'app.organization.not_found':
       case 'identity.organization.not_found': // V1 pinned-org token issuance: caller asked for a tenant that does not exist

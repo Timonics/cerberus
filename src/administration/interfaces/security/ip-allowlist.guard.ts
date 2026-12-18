@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
 import { AppConfig } from '../../../config/configuration';
+import { DomainError } from '../../../shared/domain';
 
 /**
  * Allowlist of CIDR ranges that may reach the admin surface.
@@ -65,13 +66,16 @@ export class IpAllowlistGuard implements CanActivate {
 
   public canActivate(context: ExecutionContext): boolean {
     const ip = extractIp(context.switchToHttp().getRequest<Request>());
-    if (!ip) return false;
-    const caller = parseIp(ip);
-    if (!caller) return false;
-    for (const range of this.allowedRanges) {
-      if (ipInCidr(caller, range)) return true;
+    const caller = ip ? parseIp(ip) : null;
+    if (caller && this.allowedRanges.some((r) => ipInCidr(caller, r))) {
+      return true;
     }
-    return false;
+    // Runs before the key guard: a refused IP never gets its key looked
+    // at. The response names the reason, not the key's validity.
+    throw new DomainError(
+      'admin.ip_not_allowed',
+      'This address may not use the admin API',
+    );
   }
 }
 

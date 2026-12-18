@@ -210,7 +210,8 @@ All config is loaded from environment variables. The full set lives in
 | `SIGNING_KEY_PREPUBLISH_SECONDS` | `3600` | How long a new key is published in the JWKS before it signs (never less than `JWKS_MAX_AGE_SECONDS`). |
 | `JWKS_MAX_AGE_SECONDS` | `300` | `Cache-Control: max-age` of `/.well-known/jwks.json`. |
 | `JWT_MFA_AUDIENCE` | `cerberus-mfa` | Audience of MFA-pending login tokens. Must differ from `JWT_AUDIENCE_DEFAULT`, so pending tokens fail verification everywhere an access token is expected. |
-| `ADMIN_IP_ALLOWLIST` | `127.0.0.1/32,::1/128` | CIDR list for the admin listener. |
+| `ADMIN_IP_ALLOWLIST` | `127.0.0.1/32,::1/128` | CIDR list for the admin listener. On Railway, the private network range (see docs/deployment.md). |
+| `PUBLIC_APP_REGISTRATION` | on outside production, off in production | Whether the public API may register apps (`POST /v1/apps`, GraphQL `registerApp`). In production apps are registered on the admin plane. |
 | `EMAIL_PUBLIC_URL` | `http://localhost:3000` | Used to build email-verification + password-reset links. |
 
 See [`src/config/configuration.ts`](src/config/configuration.ts) for the full
@@ -238,9 +239,9 @@ Interactive: [`http://localhost:3000/api-docs`](http://localhost:3000/api-docs).
 GraphQL operations are documented in [`src/graphql/types/*.graphql`](src/graphql/types/).
 Both surfaces share the same use-cases — GraphQL is just a second transport.
 
-App-management mutations mirror the REST gates: `registerApp` is open in
-non-production (admin-key gated in production, same `ProductionAdminGuard`
-as `POST /v1/apps`); `rotateAppKey` and `revokeApp` require the app's own
+App-management mutations mirror the REST gates: `registerApp` follows
+`PUBLIC_APP_REGISTRATION` like `POST /v1/apps` (open in development, off in
+production — register apps on the admin plane there); `rotateAppKey` and `revokeApp` require the app's own
 current credentials — the `X-Cerberus-App-Id` + `X-Cerberus-App-Secret`
 headers must verify, and the mutation's `id` argument must equal the
 `X-Cerberus-App-Id` header. Every failure mode collapses into `FORBIDDEN`
@@ -253,11 +254,48 @@ Interactive: [`http://localhost:3001/admin/docs`](http://localhost:3001/admin/do
 
 All `/admin/*` endpoints require:
 
-1. `Authorization: Bearer <admin key>` (mint the first one with `npm run bootstrap -- --issue-admin-key <name>`)
-2. The caller IP is in the `ADMIN_IP_ALLOWLIST` CIDR list
+1. The caller IP is in the `ADMIN_IP_ALLOWLIST` CIDR list (checked first;
+   otherwise 403 `admin.ip_not_allowed`).
+2. `Authorization: Bearer <admin key>`. Keys look like
+   `cerb_admin_<id>_<secret>`; mint the first with
+   `npm run bootstrap -- --issue-admin-key <name>`.
+3. The key holds the route's **permission** (403 `admin.permission_denied`
+   otherwise):
+
+| Permission | Routes |
+|---|---|
+| `admin-keys:manage` | `POST/GET /admin/api-keys`, `DELETE /admin/api-keys/:id` |
+| `orgs:manage` | `POST /admin/orgs`, `POST /admin/orgs/:slug/owner` |
+| `apps:manage` | `POST/GET /admin/apps`, `DELETE /admin/apps/:id` |
+| `signing-keys:rotate` | `POST /admin/keys/rotate` |
+| `users:read` / `users:support` | `GET /admin/users/:id` / `POST /admin/users/:id/disable-mfa` |
+| `audit:read` | `GET /admin/audit-log` |
+| `outbox:read` | `GET /admin/outbox/dead` |
+| `services:manage` | `/admin/services/*`, `GET /admin/orgs/:slug/services` |
+
+`*` grants everything (the bootstrap key has it). A key can only issue keys
+with permissions it holds itself. Keys issued before the `cerb_admin_` format
+keep working, with full permissions, until they expire.
 
 The admin routes exist only on the admin listener: the public port does
-not serve them.
+not serve them, and never accepts admin keys.
+
+#### Admin CLI
+
+Inside the service's environment (in production: `railway ssh`, then
+`node dist/cli/admin.js …`):
+
+```bash
+npm run admin -- help
+npm run admin -- orgs create --slug acme-org --name "Acme Corp"
+npm run admin -- orgs assign-owner --slug acme-org --email owner@acme.com
+npm run admin -- apps register --name EQ --contact-email ops@acme.com \
+  --org acme-org --scopes content:write
+npm run admin -- apps list
+npm run admin -- admin-keys issue --name auditor --permissions audit:read
+npm run admin -- signing-keys list
+npm run admin -- signing-keys rotate [--compromised]
+```
 
 There is **no admin JWT** — operators use the API key directly.
 
@@ -333,19 +371,20 @@ npm run bootstrap -- --org-slug acme-org --assign-owner owner@acme.com
 
 They move into the org (V1 users belong to one org).
 
-Then register service apps over HTTP with that key as a Bearer token
-(required in production by `ProductionAdminGuard`). A service app that
-writes an organization's content (e.g. EQ writing into calliope) needs the
-`content:write` scope and must be bound to that organization:
+Then register service apps — in production on the admin plane (the public
+`POST /v1/apps` is off there). A service app that writes an organization's
+content (e.g. EQ writing into calliope) needs the `content:write` scope and
+must be bound to that organization:
 
 ```bash
-curl -X POST https://<cerberus>/v1/apps \
-  -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer <admin api key>' \
-  -d '{"name":"EQ","defaultOrgSlug":"acme-org","contactEmail":"ops@acme.com",
-       "ttlSeconds":31536000,"initialScopes":"content:write"}'
-# → 201 { "app": { "id": … }, "apiKey": "…" }   (apiKey shown ONCE)
+node dist/cli/admin.js apps register --name EQ --contact-email ops@acme.com \
+  --org acme-org --scopes content:write
+# app registered: EQ
+#   client_id (X-Cerberus-App-Id):         …
+#   client_secret (X-Cerberus-App-Secret): cerb_app_…   (shown ONCE)
 ```
+
+(or `POST /admin/apps` on the admin listener with an `apps:manage` key).
 
 The app then gets tokens with `POST /v1/oauth/token`
 (`grant_type=client_credentials`, `client_id=<app id>`,
@@ -355,7 +394,9 @@ The app then gets tokens with `POST /v1/oauth/token`
 
 If you're integrating Cerberus into a SaaS product, register an app first. The
 app gets its own API key + binds to a default organization. Every user who
-signs up through that app lands in that org.
+signs up through that app lands in that org. Locally the public endpoint is
+open (`PUBLIC_APP_REGISTRATION` defaults to on outside production); in
+production use the admin CLI or `POST /admin/apps`.
 
 ```bash
 curl -X POST http://localhost:3000/v1/apps \

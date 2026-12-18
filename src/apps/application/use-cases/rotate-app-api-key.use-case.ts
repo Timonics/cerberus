@@ -16,7 +16,7 @@ import {
   APP_REPOSITORY,
   AppRepository,
 } from '../../domain/ports/app.repository.port';
-import { Argon2AppApiKeyHasher } from '../../infrastructure/security/argon2-app-api-key.hasher';
+import { AppApiKeyHasher } from '../../infrastructure/security/app-api-key.hasher';
 
 export interface RotateAppApiKeyResult {
   app: App;
@@ -44,7 +44,7 @@ export class RotateAppApiKeyUseCase {
     @Inject(ID_GENERATOR) private readonly idGenerator: IdGenerator,
     @Inject(APP_REPOSITORY) private readonly repo: AppRepository,
     private readonly recordAuditEventUc: RecordAuditEventUseCase,
-    private readonly hasher: Argon2AppApiKeyHasher,
+    private readonly hasher: AppApiKeyHasher,
   ) {}
 
   public async execute(

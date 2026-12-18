@@ -68,7 +68,7 @@ rejected at boot when `NODE_ENV=production`.**
 | --------------------- | -------------------------------------------------------------- |
 | `NODE_ENV`            | `production`                                                   |
 | `TOKEN_SECRET`        | HMAC key for email-verification / password-reset tokens, and encryption of tokens held in the outbox (32+ chars) |
-| `ADMIN_LOOKUP_SECRET` | HMAC key for admin-key lookup tokens (32+ chars). Changing it invalidates every admin key |
+| `ADMIN_LOOKUP_SECRET` | HMAC key for **legacy** admin-key lookup tokens (32+ chars). Only keys issued before `cerb_admin_` keys use it; changing it invalidates those |
 | `MFA_SECRET_KEY`      | AES-256-GCM key for TOTP secrets at rest (32+ chars)           |
 | `JWT_ISSUER` / `JWT_AUDIENCE_DEFAULT` | Issuer/audience claims of access tokens     |
 | `SIGNING_KEY_ENCRYPTION_KEY` | Base64 of 32 bytes (`openssl rand -base64 32`): encrypts signing private keys at rest. **Store it safely.** With a wrong or lost key the service refuses to boot (it can't read its signing keys); recover with `node dist/cli/bootstrap.js --rotate-signing-key --compromised`, which replaces every key (all users log in again) |
@@ -85,10 +85,15 @@ The admin listener (`ADMIN_PORT`) enforces an IP allowlist
 varying egress IPs, so the allowlist alone will not recognize you. Options,
 in order of preference:
 
-1. **Keep the admin port unexposed.** Do not create a public domain/port
-   mapping for `ADMIN_PORT`; reach it via `railway run` / private network
-   only. `ADMIN_IP_ALLOWLIST=127.0.0.1/32` then still works for local
-   tunnels, and the port is unreachable from the internet.
+1. **Keep the admin port unexposed** (the chosen setup). Do not create a
+   public domain/port mapping for `ADMIN_PORT`. Operators run the admin CLI
+   inside the container (`railway ssh`, then `node dist/cli/admin.js …`);
+   other services in the same Railway project reach the admin API over the
+   private network (`http://<service>.railway.internal:3001`). Set
+   `ADMIN_IP_ALLOWLIST=127.0.0.1/32,::1/128,fd12::/16` — loopback for the
+   CLI's own calls, `fd12::/16` for Railway's private IPv6 network — and
+   leave `ADMIN_TRUST_PROXY_HOPS=0` (no proxy sits in front of a private
+   port).
 2. If you must expose it, set `ADMIN_TRUST_PROXY_HOPS=1` **and** restrict
    `ADMIN_IP_ALLOWLIST` to your office/static egress IPs. Never set
    `ADMIN_TRUST_PROXY_HOPS=1` while allowing `0.0.0.0/0`.

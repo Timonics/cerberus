@@ -10,7 +10,8 @@ import {
 import { IsBoolean, IsOptional } from 'class-validator';
 import type { Request } from 'express';
 import { RotateSigningKeyUseCase } from '../../../authorization/application/use-cases/rotate-signing-key.use-case';
-import { AdminApiKeyGuard } from '../security/admin-api-key.guard';
+import { AdminApiKeyGuard, adminKeyOf } from '../security/admin-api-key.guard';
+import { RequireAdminPermission } from '../security/require-admin-permission.decorator';
 import { IpAllowlistGuard } from '../security/ip-allowlist.guard';
 
 /** Body of POST /admin/keys/rotate. */
@@ -37,6 +38,7 @@ class RotateSigningKeyDto {
  */
 @Controller('admin/keys')
 @UseGuards(IpAllowlistGuard, AdminApiKeyGuard)
+@RequireAdminPermission('signing-keys:rotate')
 export class OAuthAdminController {
   public constructor(
     private readonly rotateSigningKeyUc: RotateSigningKeyUseCase,
@@ -48,9 +50,7 @@ export class OAuthAdminController {
     @Body() body: RotateSigningKeyDto = {},
     @Req() req: Request,
   ) {
-    const adminKeyId =
-      (req as Request & { adminKey?: { adminKeyId: string } }).adminKey
-        ?.adminKeyId ?? 'unknown';
+    const { adminKeyId } = adminKeyOf(req);
     const result = await this.rotateSigningKeyUc.execute({
       compromised: body.compromised === true,
       actor: `admin-key:${adminKeyId}`,

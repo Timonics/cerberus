@@ -16,10 +16,8 @@ import { IssueAdminApiKeyUseCase } from './application/use-cases/issue-admin-api
 import { RevokeAdminApiKeyUseCase } from './application/use-cases/revoke-admin-api-key.use-case';
 import { VerifyAdminApiKeyUseCase } from './application/use-cases/verify-admin-api-key.use-case';
 import { OrgAdministrationModule } from './org-administration.module';
-import {
-  ADMIN_API_KEY_HASHER,
-  AdminApiKeyHasher,
-} from './infrastructure/security/argon2-admin-api-key.hasher';
+import { ListAdminApiKeysUseCase } from './application/use-cases/list-admin-api-keys.use-case';
+import { AppsAdminController } from './interfaces/http/apps-admin.controller';
 import { PrismaAdminApiKeyRepository } from './infrastructure/persistence/prisma-admin-api-key.repository';
 import { AdminApiKeyLookupTokenService } from './infrastructure/security/admin-api-key-lookup-token.service';
 import { ADMIN_API_KEY_REPOSITORY } from './domain/ports/admin-api-key.repository.port';
@@ -101,19 +99,16 @@ export const ADMIN_IP_ALLOWLIST = Symbol('ADMIN_IP_ALLOWLIST');
     AdminHealthController,
     OAuthAdminController,
     ServicesAdminController,
+    AppsAdminController,
   ],
   providers: [
     // Infrastructure
     PrismaAdminApiKeyRepository,
-    AdminApiKeyHasher,
+    // Legacy (pre-`cerb_admin_`) keys are still found by HMAC lookup.
     AdminApiKeyLookupTokenService,
     {
       provide: ADMIN_API_KEY_REPOSITORY,
       useClass: PrismaAdminApiKeyRepository,
-    },
-    {
-      provide: ADMIN_API_KEY_HASHER,
-      useExisting: AdminApiKeyHasher,
     },
 
     // Allowlist + admin-key guards. The allowlist guard self-reads
@@ -126,6 +121,7 @@ export const ADMIN_IP_ALLOWLIST = Symbol('ADMIN_IP_ALLOWLIST');
     IssueAdminApiKeyUseCase,
     RevokeAdminApiKeyUseCase,
     VerifyAdminApiKeyUseCase,
+    ListAdminApiKeysUseCase,
 
     // Global error filter — same as the public app so REST + GraphQL
     // (if added later) return stable error codes.
@@ -134,6 +130,6 @@ export const ADMIN_IP_ALLOWLIST = Symbol('ADMIN_IP_ALLOWLIST');
       useClass: DomainErrorFilter,
     },
   ],
-  exports: [AdminApiKeyHasher, ADMIN_API_KEY_HASHER, ADMIN_API_KEY_REPOSITORY],
+  exports: [ADMIN_API_KEY_REPOSITORY],
 })
 export class AdminModule {}

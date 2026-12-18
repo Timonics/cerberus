@@ -41,6 +41,11 @@ service can verify Cerberus tokens).
                              production (POST /v1/apps) and for the admin
                              listener. Send it as Authorization: Bearer <key>.
   --admin-key-ttl-days <n>   admin key lifetime in days (default 90)
+  --admin-key-permissions <list>
+                             comma-separated permissions (default *, all)
+
+Day-to-day operations (orgs, apps, keys) live in the admin CLI:
+  npm run admin -- help
 
 The admin key is printed ONCE. Store it immediately.
 Run it where the service's own environment is available
@@ -74,6 +79,7 @@ async function main(): Promise<void> {
       compromised: { type: 'boolean' },
       'issue-admin-key': { type: 'string' },
       'admin-key-ttl-days': { type: 'string' },
+      'admin-key-permissions': { type: 'string' },
       help: { type: 'boolean' },
     },
   });
@@ -155,8 +161,14 @@ async function main(): Promise<void> {
           name: adminKeyName,
           createdBy: 'cli:bootstrap',
           ttlSeconds: Number(values['admin-key-ttl-days'] ?? 90) * DAY,
+          // The bootstrap key is the root operator key; narrower keys can
+          // be issued from it (`npm run admin -- admin-keys issue`).
+          permissions: (values['admin-key-permissions'] ?? '*').split(','),
+          grantorPermissions: null,
         });
-      console.log(`admin key: CREATED (id ${key.id})`);
+      console.log(
+        `admin key: CREATED (id ${key.id}, permissions ${key.permissions.join(',')})`,
+      );
       console.log(`  Authorization: Bearer ${plaintextToken}`);
     }
   });

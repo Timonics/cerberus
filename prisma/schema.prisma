@@ -521,13 +521,6 @@ enum RevokeReason {
 /// Role of an admin operator within the Administration context.
 /// V1 only ships `ADMIN`. `SUPER_ADMIN` (V1.5) can rotate admin keys,
 /// revoke other admins' keys, and read the full audit stream.
-enum AdminRole {
-  ADMIN
-  SUPER_ADMIN
-
-  @@map("admin_role")
-}
-
 /// An admin API key. Generated as a random 32-byte token, hashed via
 /// argon2id, only the hash is persisted. The plaintext is returned to
 ///   * `notes`        — soft note for the audit trail (e.g. "ci-bot").
@@ -546,8 +539,11 @@ model AdminApiKey {
   /// token. Stored as hex. We never look up by `keyHash` (which would
   /// require argon2 verify on every row); we look up by `lookupToken`
   /// first, then verify the match with argon2.
-  lookupToken  String     @unique @db.VarChar(64)
-  role         AdminRole  @default(ADMIN)
+  /// Legacy keys only (issued before cerb_admin_ keys): HMAC lookup token.
+  /// New keys carry their id in the token and leave this null.
+  lookupToken  String?    @unique @db.VarChar(64)
+  /// What this key may do (see AdminPermission); "*" = everything.
+  permissions  String[]   @default([])
   createdAt    DateTime   @default(now())
   createdBy    String     @db.VarChar(120)
   lastUsedAt   DateTime?

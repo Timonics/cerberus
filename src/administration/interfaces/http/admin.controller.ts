@@ -15,9 +15,17 @@ import { Request } from 'express';
 import {
   AdminAuditLogSearchQueryDto,
   AdminDisableUserMfaDto,
+  AssignOrganizationOwnerDto,
   CreateOrganizationDto,
   IssueAdminApiKeyDto,
 } from './dto/admin.dto';
+import { RequireAdminPermission } from '../security/require-admin-permission.decorator';
+import { adminKeyOf } from '../security/admin-api-key.guard';
+import {
+  ListAdminApiKeysUseCase,
+  adminApiKeyView,
+} from '../../application/use-cases/list-admin-api-keys.use-case';
+import { AssignOrganizationOwnerUseCase } from '../../../identity/application/use-cases/assign-organization-owner.use-case';
 import { IssueAdminApiKeyUseCase } from '../../application/use-cases/issue-admin-api-key.use-case';
 import { RevokeAdminApiKeyUseCase } from '../../application/use-cases/revoke-admin-api-key.use-case';
 import { AdminDisableUserMfaUseCase } from '../../application/use-cases/admin-disable-user-mfa.use-case';
@@ -28,12 +36,8 @@ import { GetUserUseCase } from '../../../identity/application/use-cases/get-user
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CreateOrganizationUseCase } from '../../../identity/application/use-cases/create-organization.use-case';
 
-interface AdminRequest extends Request {
-  adminKey: { adminKeyId: string; role: 'ADMIN' | 'SUPER_ADMIN' };
-}
-
 function getAdminKeyId(req: Request): string {
-  return (req as AdminRequest).adminKey?.adminKeyId ?? 'unknown';
+  return adminKeyOf(req).adminKeyId;
 }
 
 @Controller('admin')
@@ -46,48 +50,55 @@ export class AdminController {
     private readonly adminSearchAuditLogUc: AdminSearchAuditLogUseCase,
     private readonly getUserUc: GetUserUseCase,
     private readonly createOrganizationUc: CreateOrganizationUseCase,
+    private readonly assignOwnerUc: AssignOrganizationOwnerUseCase,
+    private readonly listKeysUc: ListAdminApiKeysUseCase,
     private readonly prisma: PrismaService,
   ) {}
 
+  @RequireAdminPermission('admin-keys:manage')
   @Post('api-keys')
   @HttpCode(HttpStatus.CREATED)
-  public async issueKey(@Body() body: IssueAdminApiKeyDto) {
+  public async issueKey(
+    @Body() body: IssueAdminApiKeyDto,
+    @Req() req: Request,
+  ) {
     const { key, plaintextToken } = await this.issueKeyUc.execute({
       name: body.name,
       createdBy: body.createdBy,
       ttlSeconds: body.ttlSeconds,
+      permissions: body.permissions,
       notes: body.notes,
+      // A key can only grant what it holds itself.
+      grantorPermissions: adminKeyOf(req).permissions,
     });
     return {
-      id: key.id,
-      name: key.name,
+      ...adminApiKeyView(key, new Date()),
       plaintextToken, // returned ONCE — never retrievable again
-      role: key.role.value,
-      expiresAt: key.expiresAt.toISOString(),
-      createdAt: key.createdAt.toISOString(),
-      createdBy: key.createdBy,
-      notes: key.notes,
     };
   }
 
+  @RequireAdminPermission('admin-keys:manage')
   @Get('api-keys')
-  public listKeys() {
-    // Surface only the public-safe fields; never expose the hash.
-    // V1: returns empty (no list use-case yet — V1.5 adds it).
-    return { keys: [] };
+  public async listKeys() {
+    const now = new Date();
+    const keys = await this.listKeysUc.execute();
+    return { keys: keys.map((k) => adminApiKeyView(k, now)) };
   }
 
+  @RequireAdminPermission('admin-keys:manage')
   @Delete('api-keys/:id')
   @HttpCode(HttpStatus.NO_CONTENT)
   public async revokeKey(@Param('id') id: string): Promise<void> {
     await this.revokeKeyUc.execute(id);
   }
 
+  @RequireAdminPermission('users:read')
   @Get('users/:id')
   public async getUser(@Param('id') id: string) {
     return this.getUserUc.execute({ userId: id });
   }
 
+  @RequireAdminPermission('users:support')
   @Post('users/:id/disable-mfa')
   @HttpCode(HttpStatus.OK)
   public async disableUserMfa(
@@ -114,6 +125,7 @@ export class AdminController {
     };
   }
 
+  @RequireAdminPermission('audit:read')
   @Get('audit-log')
   public async searchAuditLog(
     @Query() query: AdminAuditLogSearchQueryDto,
@@ -149,11 +161,11 @@ export class AdminController {
   /**
    * Create an empty organization.
    *
-   * V1.5: lets operators pre-create tenant orgs so users can
-   * register with `?organizationSlug=<the-pre-created-slug>` and
-   * auto-join. The new org has no members; the first user to
-   * register with the matching slug gets OWNER role.
+   * Lets operators pre-create tenant orgs. The org starts with no
+   * members; users join through an app bound to it, and the operator
+   * names the owner with `POST /admin/orgs/:slug/owner`.
    */
+  @RequireAdminPermission('orgs:manage')
   @Post('orgs')
   @HttpCode(HttpStatus.CREATED)
   public async createOrganization(
@@ -172,9 +184,30 @@ export class AdminController {
       name: result.organization.name,
     };
   }
+
+  /**
+   * Make an existing user the OWNER of this organization (they move into
+   * it — V1 users belong to one org). Registration never grants
+   * ownership of an existing org; this is how an org gets its owner.
+   */
+  @RequireAdminPermission('orgs:manage')
+  @Post('orgs/:slug/owner')
+  @HttpCode(HttpStatus.OK)
+  public async assignOwner(
+    @Param('slug') slug: string,
+    @Body() body: AssignOrganizationOwnerDto,
+    @Req() req: Request,
+  ) {
+    return this.assignOwnerUc.execute({
+      email: body.email,
+      organizationSlug: slug,
+      actor: `admin-key:${getAdminKeyId(req)}`,
+    });
+  }
   // V1.7 audit fix #27: surface dead-lettered outbox events so
   // operators can see which events have been parked after
   // MAX_ATTEMPTS_BEFORE_DEAD (10) failed publish attempts.
+  @RequireAdminPermission('outbox:read')
   @Get('outbox/dead')
   public async listDeadOutboxEvents(
     @Query('limit') limitRaw?: string,

@@ -18,6 +18,7 @@ import { ListServicesUseCase } from '../../../services/application/use-cases/lis
 import { GetOrgServicesUseCase } from '../../../services/application/use-cases/get-org-services.use-case';
 import { AdminApiKeyGuard } from '../security/admin-api-key.guard';
 import { IpAllowlistGuard } from '../security/ip-allowlist.guard';
+import { RequireAdminPermission } from '../security/require-admin-permission.decorator';
 
 interface AdminRequest extends Request {
   adminKey: { adminKeyId: string; role: 'ADMIN' | 'SUPER_ADMIN' };
@@ -42,6 +43,7 @@ function getAdminKeyId(req: Request): string {
  */
 @Controller('admin')
 @UseGuards(IpAllowlistGuard, AdminApiKeyGuard)
+@RequireAdminPermission('services:manage')
 export class ServicesAdminController {
   public constructor(
     private readonly provisionServiceUc: ProvisionServiceUseCase,

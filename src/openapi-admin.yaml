@@ -88,7 +88,7 @@ paths:
     get:
       tags: [AdminApiKeys]
       summary: List admin API keys
-      description: V1 returns an empty list (full list use-case deferred to V1.5).
+      description: Every key (active, expired, revoked), newest first. Never includes secrets or hashes.
       responses:
         '200':
           description: Admin API keys
@@ -308,6 +308,105 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/DomainError' }
 
+  /admin/apps:
+    post:
+      tags: [AdminApps]
+      summary: Register an app (apps:manage)
+      description: |
+        Where apps are registered in production (the public POST /v1/apps is
+        off there). Returns the app's API key (cerb_app_…) EXACTLY ONCE.
+        Optional Idempotency-Key header, as on the public route.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, contactEmail, ttlSeconds]
+              properties:
+                name: { type: string, minLength: 3, maxLength: 80 }
+                description: { type: string, maxLength: 500 }
+                defaultOrgSlug: { type: string, description: Must already exist. Users registering through the app join this org. }
+                contactEmail: { type: string, format: email }
+                notes: { type: string, maxLength: 500 }
+                ttlSeconds: { type: integer, minimum: 60, maximum: 31536000 }
+                initialScopes: { type: string, description: 'Comma-separated: app:register, app:auth, app:read, content:write' }
+      responses:
+        '201':
+          description: Registered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  app: { $ref: '#/components/schemas/AdminApp' }
+                  apiKey: { type: string, nullable: true, description: 'client_secret. Null on an idempotent replay.' }
+                  idempotentReplay: { type: boolean }
+    get:
+      tags: [AdminApps]
+      summary: List apps (apps:manage)
+      responses:
+        '200':
+          description: Every app, live and revoked, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  apps:
+                    type: array
+                    items: { $ref: '#/components/schemas/AdminApp' }
+
+  /admin/apps/{id}:
+    delete:
+      tags: [AdminApps]
+      summary: Revoke an app (apps:manage)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Revoked (idempotent)
+        '404':
+          description: Unknown app (app.not_found)
+
+  /admin/orgs/{slug}/owner:
+    post:
+      tags: [AdminOrgs]
+      summary: Assign an organization's owner (orgs:manage)
+      description: |
+        Makes an existing user the org's OWNER. A user who belongs to another
+        org (typically their personal one) moves into this one.
+      parameters:
+        - in: path
+          name: slug
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '200':
+          description: Assigned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  userId: { type: string, format: uuid }
+                  organizationId: { type: string, format: uuid }
+                  previousOrganizationId: { type: string, format: uuid, nullable: true }
+        '404':
+          description: Unknown user or organization
+
   /admin/outbox/dead:
     get:
       tags: [AdminOutbox]
@@ -346,10 +445,12 @@ components:
       type: http
       scheme: bearer
       description: |
-        Admin API key, sent as `Authorization: Bearer <key>`. Mint the first
-        one with `npm run bootstrap -- --issue-admin-key <name>`. The caller
-        IP must also be in ADMIN_IP_ALLOWLIST (checked first; a refused IP
-        gets a plain 403).
+        Admin API key (cerb_admin_<id>_<secret>), sent as
+        `Authorization: Bearer <key>`. Mint the first one with
+        `npm run bootstrap -- --issue-admin-key <name>`. The caller IP must
+        be in ADMIN_IP_ALLOWLIST (checked first: 403 admin.ip_not_allowed),
+        and the key must hold the route's permission (403
+        admin.permission_denied) — each operation's summary names it.
 
   schemas:
     DomainError:
@@ -362,45 +463,75 @@ components:
           additionalProperties: true
       required: [code, message]
 
+    AdminPermission:
+      type: string
+      enum: ['admin-keys:manage', 'orgs:manage', 'apps:manage', 'signing-keys:rotate', 'users:read', 'users:support', 'audit:read', 'outbox:read', 'services:manage', '*']
+      description: What an admin key may do. `*` grants everything.
+
     IssueAdminApiKeyInput:
       type: object
-      required: [name]
+      required: [name, createdBy, ttlSeconds, permissions]
       properties:
         name: { type: string, minLength: 3, maxLength: 80 }
-        ttlSeconds: { type: integer, minimum: 1, default: 31536000 }
-        notes: { type: string, maxLength: 500 }
+        createdBy: { type: string, minLength: 3, maxLength: 120 }
+        ttlSeconds: { type: integer, minimum: 60, maximum: 31536000 }
+        permissions:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/AdminPermission' }
+          description: Only permissions the calling key holds can be granted (403 admin.permission.escalation).
+        notes: { type: string, maxLength: 255 }
 
     IssueAdminApiKeyResult:
-      type: object
-      properties:
-        id: { type: string, format: uuid }
-        name: { type: string }
-        role:
-          type: string
-          enum: [ADMIN, SUPER_ADMIN]
-        lastUsedAt: { type: string, format: date-time, nullable: true }
-        expiresAt: { type: string, format: date-time, nullable: true }
-        createdBy: { type: string, format: uuid, nullable: true }
-        createdAt: { type: string, format: date-time }
-        apiKey:
-          type: string
-          description: 'Plaintext API key. Shown EXACTLY ONCE.'
-      required: [id, name, role, createdAt, apiKey]
+      allOf:
+        - $ref: '#/components/schemas/AdminApiKey'
+        - type: object
+          required: [plaintextToken]
+          properties:
+            plaintextToken:
+              type: string
+              example: cerb_admin_3f2b8c1a9d4e4f6a8b7c1e2d3c4b5a69_…
+              description: 'The key (cerb_admin_<id>_<secret>). Shown EXACTLY ONCE.'
 
     AdminApiKey:
       type: object
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
-        role:
+        permissions:
+          type: array
+          items: { $ref: '#/components/schemas/AdminPermission' }
+        status: { type: string, enum: [active, expired, revoked] }
+        format:
           type: string
-          enum: [ADMIN, SUPER_ADMIN]
-        lastUsedAt: { type: string, format: date-time, nullable: true }
-        expiresAt: { type: string, format: date-time, nullable: true }
-        revokedAt: { type: string, format: date-time, nullable: true }
-        revokedReason: { type: string, nullable: true }
-        createdBy: { type: string, format: uuid, nullable: true }
+          enum: [cerb_admin, legacy]
+          description: legacy = issued before cerb_admin_ keys; works until it expires.
         createdAt: { type: string, format: date-time }
+        createdBy: { type: string }
+        lastUsedAt: { type: string, format: date-time, nullable: true }
+        expiresAt: { type: string, format: date-time }
+        revokedAt: { type: string, format: date-time, nullable: true }
+        notes: { type: string, nullable: true }
+
+    AdminApp:
+      type: object
+      properties:
+        id: { type: string, format: uuid, description: client_id / X-Cerberus-App-Id }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        defaultOrgSlug: { type: string, nullable: true }
+        contactEmail: { type: string, format: email }
+        allowedScopes: { type: string }
+        notes: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        revokedAt: { type: string, format: date-time, nullable: true }
+        currentKey:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string, format: uuid }
+            expiresAt: { type: string, format: date-time }
+            active: { type: boolean }
 
     AdminUserView:
       type: object

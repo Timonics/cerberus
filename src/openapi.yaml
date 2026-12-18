@@ -627,7 +627,12 @@ paths:
     post:
       tags: [Apps]
       summary: Register a new app
-      description: Open in V1. Returns App + plaintext API key (shown EXACTLY ONCE).
+      description: |
+        Development convenience. Controlled by PUBLIC_APP_REGISTRATION: open
+        outside production, OFF in production (403 app.registration.disabled)
+        — register apps on the admin plane there (POST /admin/apps, or
+        `npm run admin -- apps register`). Returns the App and its API key
+        (`cerb_app_…`, shown EXACTLY ONCE).
       security: []
       requestBody:
         required: true

@@ -14,6 +14,22 @@ import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
 import { IpAllowlistGuard } from './ip-allowlist.guard';
 
+/**
+ * A refused caller gets a 403 `admin.ip_not_allowed` (thrown), never a
+ * silent `false`.
+ */
+function refused(
+  guard: { canActivate: (ctx: never) => boolean },
+  ctx: unknown,
+): boolean {
+  try {
+    guard.canActivate(ctx as never);
+    return false;
+  } catch (err) {
+    return (err as { code?: string }).code === 'admin.ip_not_allowed';
+  }
+}
+
 function mockConfig(allowlist: string[]): ConfigService {
   return {
     get: () => allowlist,
@@ -38,7 +54,7 @@ describe('IpAllowlistGuard', () => {
 
     it('rejects an IPv4 outside the allowlist range', () => {
       const guard = new IpAllowlistGuard(mockConfig(['10.0.0.0/8']));
-      expect(guard.canActivate(mockContext('192.168.1.1'))).toBe(false);
+      expect(refused(guard, mockContext('192.168.1.1'))).toBe(true);
     });
 
     it('allows an IPv6 in the allowlist range', () => {
@@ -48,7 +64,7 @@ describe('IpAllowlistGuard', () => {
 
     it('rejects an IPv6 outside the allowlist range', () => {
       const guard = new IpAllowlistGuard(mockConfig(['2001:db8::/32']));
-      expect(guard.canActivate(mockContext('fe80::1'))).toBe(false);
+      expect(refused(guard, mockContext('fe80::1'))).toBe(true);
     });
 
     it('allows multiple ranges — caller matches the second one', () => {
@@ -61,7 +77,7 @@ describe('IpAllowlistGuard', () => {
     it('treats a bare IP as /32', () => {
       const guard = new IpAllowlistGuard(mockConfig(['192.168.1.5']));
       expect(guard.canActivate(mockContext('192.168.1.5'))).toBe(true);
-      expect(guard.canActivate(mockContext('192.168.1.6'))).toBe(false);
+      expect(refused(guard, mockContext('192.168.1.6'))).toBe(true);
     });
   });
 
@@ -73,22 +89,22 @@ describe('IpAllowlistGuard', () => {
 
     it('rejects IPv4-mapped form when not in allowlist', () => {
       const guard = new IpAllowlistGuard(mockConfig(['10.0.0.0/8']));
-      expect(guard.canActivate(mockContext('::ffff:192.168.1.5'))).toBe(false);
+      expect(refused(guard, mockContext('::ffff:192.168.1.5'))).toBe(true);
     });
   });
 
   describe('fail-closed on empty allowlist', () => {
     it('denies all callers when allowlist is empty (V1 default)', () => {
       const guard = new IpAllowlistGuard(mockConfig([]));
-      expect(guard.canActivate(mockContext('127.0.0.1'))).toBe(false);
-      expect(guard.canActivate(mockContext('::1'))).toBe(false);
+      expect(refused(guard, mockContext('127.0.0.1'))).toBe(true);
+      expect(refused(guard, mockContext('::1'))).toBe(true);
     });
 
     it('denies all callers when allowlist entry is malformed', () => {
       const guard = new IpAllowlistGuard(mockConfig(['not-an-ip']));
       // 'not-an-ip' won't parse, so the guard has zero valid ranges
       // → fails closed.
-      expect(guard.canActivate(mockContext('127.0.0.1'))).toBe(false);
+      expect(refused(guard, mockContext('127.0.0.1'))).toBe(true);
     });
 
     it('skips entries with empty octets instead of coercing to 0', () => {
@@ -96,8 +112,8 @@ describe('IpAllowlistGuard', () => {
       // silently widening the allowlist. Now it's malformed → skipped
       // → the guard has zero valid ranges and fails closed.
       const guard = new IpAllowlistGuard(mockConfig(['10.0..5/32']));
-      expect(guard.canActivate(mockContext('10.0.0.5'))).toBe(false);
-      expect(guard.canActivate(mockContext('127.0.0.1'))).toBe(false);
+      expect(refused(guard, mockContext('10.0.0.5'))).toBe(true);
+      expect(refused(guard, mockContext('127.0.0.1'))).toBe(true);
     });
 
     it('still matches a correct /32 alongside a malformed entry', () => {
@@ -105,12 +121,12 @@ describe('IpAllowlistGuard', () => {
         mockConfig(['10.0..5/32', '192.168.1.5/32']),
       );
       expect(guard.canActivate(mockContext('192.168.1.5'))).toBe(true);
-      expect(guard.canActivate(mockContext('10.0.0.5'))).toBe(false);
+      expect(refused(guard, mockContext('10.0.0.5'))).toBe(true);
     });
 
     it('rejects non-decimal octets like 0x10', () => {
       const guard = new IpAllowlistGuard(mockConfig(['0x10.0.0.1/32']));
-      expect(guard.canActivate(mockContext('16.0.0.1'))).toBe(false);
+      expect(refused(guard, mockContext('16.0.0.1'))).toBe(true);
     });
   });
 
@@ -120,7 +136,7 @@ describe('IpAllowlistGuard', () => {
       // Even with a catch-all allowlist, an empty IP denies —
       // we can't possibly verify "is this caller in the allowlist"
       // without an address to check.
-      expect(guard.canActivate(mockContext(undefined))).toBe(false);
+      expect(refused(guard, mockContext(undefined))).toBe(true);
     });
   });
 });
